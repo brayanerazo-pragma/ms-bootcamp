@@ -10,6 +10,10 @@ spring:
       mode: always
       schema-locations: classpath:schema.sql
 
+capacity-service:
+  base-url: ${CAPACITY_SERVICE_BASE_URL:}
+  timeout: ${CAPACITY_SERVICE_TIMEOUT:2s}
+
 management:
   endpoints:
     web:
