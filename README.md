@@ -28,3 +28,30 @@ Las variables de inicializacion solo se aplican a volumenes nuevos. Cambiar
 compartida. Respalda y migra esos datos explicitamente si los hay; no elimines
 volumenes para corregir credenciales. Tras cambiar un puerto, ejecuta otra vez
 `docker compose up -d`. No guardes contrasenas en archivos versionados.
+
+## Listar bootcamps
+
+`GET /bootcamps` requiere una unica cabecera `X-Role: ADMIN`. Esta cabecera
+es un filtro declarativo y no autentica ni autoriza efectivamente al cliente.
+Los parametros opcionales son `page` (desde 0, por defecto 0), `size` (1 a
+100, por defecto 10), `sortBy` (`nombre` o `cantidadCapacidades`, por defecto
+`nombre`) y `direction` (`ASC` o `DESC`, por defecto `ASC`, sin distinguir
+mayusculas). Los empates se ordenan por ID ascendente. Los valores invalidos
+o los parametros repetidos devuelven 400.
+
+La respuesta contiene `content`, `totalElements`, `totalPages`, `page`, `size`,
+`sortBy` y `direction`. Cada bootcamp incluye sus datos y `capacidades`; cada
+capacidad incluye `id`, `nombre` y `tecnologias`, con `id` y `nombre`. Las
+capacidades inexistentes se omiten; el orden por cantidad utiliza todas las
+asociaciones almacenadas, incluidas las que ya no existen.
+
+Configure `CAPACITY_SERVICE_BASE_URL` para apuntar a `ms-capacidad` (necesario para
+consultar capacidades; sin configurarlo el listado devuelve 503 cuando la
+pagina contiene asociaciones) y `CAPACITY_SERVICE_TIMEOUT` para el tiempo maximo por
+intento (por defecto `2s`). Se consulta solamente la pagina actual, en lotes de
+hasta 100 IDs deduplicados. Hay dos reintentos para fallos de red, timeout y
+respuestas 5xx, con espera exponencial inicial de 200 ms. Si falla la consulta
+o no se puede leer su respuesta, se devuelve 503 sin datos parciales.
+
+La documentacion interactiva esta en `/swagger-ui.html` y OpenAPI en
+`/v3/api-docs`.

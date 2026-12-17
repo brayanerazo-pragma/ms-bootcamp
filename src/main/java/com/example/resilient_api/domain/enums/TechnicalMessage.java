@@ -23,6 +23,8 @@ public enum TechnicalMessage {
     BOOTCAMP_INVALID_CAPACITY_IDS("400-BOOTCAMP-06", "Los IDs de capacidades deben ser positivos y no repetirse.", "capacidadIds"),
     BOOTCAMP_NAME_ALREADY_EXISTS("409-BOOTCAMP-01", "Ya existe un bootcamp con ese nombre.", "nombre"),
     BOOTCAMP_ROLE_REQUIRED("403-BOOTCAMP-01", "Se requiere el rol ADMIN para registrar bootcamps.", "X-Role"),
+    BOOTCAMP_LIST_ROLE_REQUIRED("403-BOOTCAMP-02", "Se requiere el rol ADMIN para listar bootcamps.", "X-Role"),
+    BOOTCAMP_INVALID_LIST_QUERY("400-BOOTCAMP-07", "Los parámetros de paginación u orden son inválidos.", ""),
     CAPACITY_SERVICE_UNAVAILABLE("503-BOOTCAMP-01", "El servicio de capacidades no está disponible.", "");
 
     private final String code;

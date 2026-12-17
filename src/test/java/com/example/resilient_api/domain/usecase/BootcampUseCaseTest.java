@@ -3,7 +3,11 @@ package com.example.resilient_api.domain.usecase;
 import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.BusinessException;
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampListQuery;
+import com.example.resilient_api.domain.model.BootcampPage;
+import com.example.resilient_api.domain.model.Capacity;
 import com.example.resilient_api.domain.spi.BootcampPersistencePort;
+import com.example.resilient_api.domain.spi.CapacityGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -24,6 +28,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.verifyNoInteractions;
 
 @ExtendWith(MockitoExtension.class)
 class BootcampUseCaseTest {
@@ -34,11 +39,14 @@ class BootcampUseCaseTest {
     @Mock
     private BootcampPersistencePort persistencePort;
 
+    @Mock
+    private CapacityGateway capacityGateway;
+
     private BootcampUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new BootcampUseCase(persistencePort, CLOCK);
+        useCase = new BootcampUseCase(persistencePort, CLOCK, capacityGateway);
     }
 
     @ParameterizedTest
@@ -127,6 +135,33 @@ class BootcampUseCaseTest {
                 java.time.LocalDate.of(2027, 1, 15), 30, List.of(1L));
 
         expectBusinessError(bootcamp, TechnicalMessage.BOOTCAMP_INVALID_DESCRIPTION);
+    }
+
+    @Test
+    void enrichesPageWithDeduplicatedCapacitiesAndOmitsMissingIds() {
+        var query = new BootcampListQuery(0, 10, BootcampListQuery.SortBy.NOMBRE, BootcampListQuery.Direction.ASC);
+        Bootcamp first = new Bootcamp(1L, "A", "A", java.time.LocalDate.of(2027, 1, 15), 1, List.of(1L, 2L));
+        Bootcamp second = new Bootcamp(2L, "B", "B", java.time.LocalDate.of(2027, 1, 15), 1, List.of(1L));
+        var capacity = new Capacity(1L, "Backend", List.of(new Capacity.Technology(9L, "Java")));
+        when(persistencePort.findPage(query)).thenReturn(Mono.just(new BootcampPage(List.of(first, second), 2)));
+        when(capacityGateway.findByIds(List.of(1L, 2L))).thenReturn(Mono.just(List.of(capacity)));
+
+        StepVerifier.create(useCase.list(query))
+                .assertNext(page -> {
+                    assertThat(page.totalElements()).isEqualTo(2);
+                    assertThat(page.content()).hasSize(2);
+                    assertThat(page.content().get(0).capacidades()).containsExactly(capacity);
+                    assertThat(page.content().get(1).capacidades()).containsExactly(capacity);
+                }).verifyComplete();
+    }
+
+    @Test
+    void emptyPageDoesNotCallCapacityService() {
+        var query = new BootcampListQuery(2, 10, BootcampListQuery.SortBy.NOMBRE, BootcampListQuery.Direction.ASC);
+        when(persistencePort.findPage(query)).thenReturn(Mono.just(new BootcampPage(List.of(), 3)));
+        StepVerifier.create(useCase.list(query))
+                .assertNext(page -> assertThat(page.content()).isEmpty()).verifyComplete();
+        verifyNoInteractions(capacityGateway);
     }
 
     private void expectBusinessError(Bootcamp bootcamp, TechnicalMessage expectedMessage) {

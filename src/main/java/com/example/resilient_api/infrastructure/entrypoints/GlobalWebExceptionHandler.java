@@ -2,6 +2,7 @@ package com.example.resilient_api.infrastructure.entrypoints;
 
 import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.BusinessException;
+import com.example.resilient_api.domain.exceptions.TechnicalException;
 import com.example.resilient_api.infrastructure.entrypoints.util.ErrorDetail;
 import com.example.resilient_api.infrastructure.entrypoints.util.ErrorResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -68,10 +69,15 @@ public class GlobalWebExceptionHandler implements WebExceptionHandler {
             TechnicalMessage message = businessException.getTechnicalMessage();
             HttpStatus status = message == TechnicalMessage.BOOTCAMP_NAME_ALREADY_EXISTS
                     ? HttpStatus.CONFLICT
-                    : message == TechnicalMessage.BOOTCAMP_ROLE_REQUIRED
+                    : message == TechnicalMessage.BOOTCAMP_ROLE_REQUIRED || message == TechnicalMessage.BOOTCAMP_LIST_ROLE_REQUIRED
                     ? HttpStatus.FORBIDDEN
                     : HttpStatus.BAD_REQUEST;
             return new ErrorDetails(status, message);
+        }
+        if (exception instanceof TechnicalException technicalException
+                && technicalException.getTechnicalMessage() == TechnicalMessage.CAPACITY_SERVICE_UNAVAILABLE) {
+            log.warn("Capacity service request failed: {}", exception.getClass().getName());
+            return new ErrorDetails(HttpStatus.SERVICE_UNAVAILABLE, TechnicalMessage.CAPACITY_SERVICE_UNAVAILABLE);
         }
         if (exception instanceof DataIntegrityViolationException) {
             return new ErrorDetails(HttpStatus.CONFLICT, TechnicalMessage.BOOTCAMP_NAME_ALREADY_EXISTS);

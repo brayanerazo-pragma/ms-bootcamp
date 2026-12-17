@@ -2,6 +2,7 @@ package com.example.resilient_api.infrastructure.entrypoints.handler;
 
 import com.example.resilient_api.domain.usecase.BootcampUseCase;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampRequest;
+import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampListQueryParams;
 import com.example.resilient_api.infrastructure.entrypoints.mapper.BootcampMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
@@ -27,5 +28,12 @@ public class BootcampHandler {
                 .flatMap(response -> ServerResponse.status(HttpStatus.CREATED)
                         .contentType(MediaType.APPLICATION_JSON)
                         .bodyValue(response));
+    }
+
+    public Mono<ServerResponse> list(ServerRequest request) {
+        var query = BootcampListQueryParams.from(request);
+        return bootcampUseCase.list(query)
+                .map(page -> mapper.toPageResponse(page, query))
+                .flatMap(response -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(response));
     }
 }

@@ -2,7 +2,11 @@ package com.example.resilient_api.infrastructure.entrypoints;
 
 import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.BusinessException;
+import com.example.resilient_api.domain.exceptions.TechnicalException;
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampDetailsPage;
+import com.example.resilient_api.domain.model.BootcampListQuery;
+import com.example.resilient_api.domain.model.Capacity;
 import com.example.resilient_api.domain.usecase.BootcampUseCase;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -29,6 +33,7 @@ import static org.mockito.Mockito.when;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "spring.sql.init.mode=never",
+                "capacity-service.base-url=http://localhost:8082",
                 "spring.r2dbc.username=test",
                 "spring.r2dbc.password=test"
         })
@@ -183,6 +188,8 @@ class BootcampApiIntegrationTest {
                 .expectBody()
                 .jsonPath("$.info.title").isEqualTo("ms-bootcamp API")
                 .jsonPath("$.paths['/bootcamps'].post").exists()
+                .jsonPath("$.paths['/bootcamps'].get.operationId").isEqualTo("listBootcamps")
+                .jsonPath("$.paths['/bootcamps'].get.responses['503']").exists()
                 .jsonPath("$.paths['/bootcamps'].post.operationId").isEqualTo("registerBootcamp")
                 .jsonPath("$.paths['/bootcamps'].post.tags[0]").isEqualTo("Bootcamps")
                 .jsonPath("$.paths['/bootcamps'].post.parameters[0].name").isEqualTo("X-Role")
@@ -229,6 +236,58 @@ class BootcampApiIntegrationTest {
                 .expectStatus().isOk()
                 .expectBody(String.class)
                 .value(body -> assertThat(body).contains("Swagger UI"));
+    }
+
+    @Test
+    void listsBootcampsWithNestedCapacitiesAndMetadata() {
+        var details = new BootcampDetailsPage(List.of(new BootcampDetailsPage.Item(bootcamp(),
+                List.of(new Capacity(1L, "Backend", List.of(new Capacity.Technology(2L, "Java")))))), 11);
+        when(bootcampUseCase.list(any())).thenReturn(Mono.just(details));
+        webTestClient.get().uri("/bootcamps?page=1&size=10&sortBy=cantidadCapacidades&direction=desc")
+                .header("X-Role", "ADMIN").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.content[0].id").isEqualTo(42)
+                .jsonPath("$.content[0].capacidades[0].id").isEqualTo(1)
+                .jsonPath("$.content[0].capacidades[0].nombre").isEqualTo("Backend")
+                .jsonPath("$.content[0].capacidades[0].tecnologias[0].nombre").isEqualTo("Java")
+                .jsonPath("$.totalElements").isEqualTo(11)
+                .jsonPath("$.totalPages").isEqualTo(2)
+                .jsonPath("$.page").isEqualTo(1)
+                .jsonPath("$.sortBy").isEqualTo("cantidadCapacidades")
+                .jsonPath("$.direction").isEqualTo("DESC");
+        verify(bootcampUseCase).list(new BootcampListQuery(1, 10,
+                BootcampListQuery.SortBy.CANTIDAD_CAPACIDADES, BootcampListQuery.Direction.DESC));
+    }
+
+    @Test
+    void validatesPaginationAndRequiresAdmin() {
+        for (String query : List.of("page=-1", "page=abc", "size=0", "size=101", "direction=sideways",
+                "sortBy=other", "page=1&page=2")) {
+            webTestClient.get().uri("/bootcamps?" + query).header("X-Role", "ADMIN")
+                    .exchange().expectStatus().isBadRequest();
+        }
+        webTestClient.get().uri("/bootcamps").exchange().expectStatus().isForbidden()
+                .expectBody().jsonPath("$.errors[0].code").isEqualTo("403-BOOTCAMP-02");
+        verify(bootcampUseCase, never()).list(any());
+    }
+
+    @Test
+    void defaultsAndEmptyPageAreReturned() {
+        when(bootcampUseCase.list(any())).thenReturn(Mono.just(new BootcampDetailsPage(List.of(), 0)));
+        webTestClient.get().uri("/bootcamps").header("X-Role", "ADMIN").exchange().expectStatus().isOk()
+                .expectBody().jsonPath("$.content").isEmpty()
+                .jsonPath("$.page").isEqualTo(0).jsonPath("$.size").isEqualTo(10)
+                .jsonPath("$.totalPages").isEqualTo(0).jsonPath("$.direction").isEqualTo("ASC");
+        verify(bootcampUseCase).list(new BootcampListQuery(0, 10,
+                BootcampListQuery.SortBy.NOMBRE, BootcampListQuery.Direction.ASC));
+    }
+
+    @Test
+    void capacityFailureIsHandledInSpringContextWithoutLeakingDetails() {
+        when(bootcampUseCase.list(any())).thenReturn(Mono.error(new TechnicalException(
+                new IllegalStateException("private downstream details"), TechnicalMessage.CAPACITY_SERVICE_UNAVAILABLE)));
+        webTestClient.get().uri("/bootcamps").header("X-Role", "ADMIN").exchange()
+                .expectStatus().isEqualTo(503).expectBody(String.class)
+                .value(body -> assertThat(body).contains("503-BOOTCAMP-01").doesNotContain("private downstream details"));
     }
 
     private Bootcamp bootcamp() {

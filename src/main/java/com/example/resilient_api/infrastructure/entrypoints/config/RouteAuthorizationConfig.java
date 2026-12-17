@@ -15,4 +15,10 @@ public class RouteAuthorizationConfig {
         return new RouteRoleRule(HttpMethod.POST, "/bootcamps", Set.of("ADMIN"),
                 TechnicalMessage.BOOTCAMP_ROLE_REQUIRED);
     }
+
+    @Bean
+    public RouteRoleRule bootcampListRule() {
+        return new RouteRoleRule(HttpMethod.GET, "/bootcamps", Set.of("ADMIN"),
+                TechnicalMessage.BOOTCAMP_LIST_ROLE_REQUIRED);
+    }
 }

@@ -2,6 +2,7 @@ package com.example.resilient_api.infrastructure.entrypoints.config;
 
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampRequest;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampResponse;
+import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampPageResponse;
 import com.example.resilient_api.infrastructure.entrypoints.util.ErrorDetail;
 import com.example.resilient_api.infrastructure.entrypoints.util.ErrorResponse;
 import io.swagger.v3.core.converter.ModelConverters;
@@ -15,6 +16,7 @@ import io.swagger.v3.oas.models.media.Content;
 import io.swagger.v3.oas.models.media.MediaType;
 import io.swagger.v3.oas.models.media.Schema;
 import io.swagger.v3.oas.models.media.StringSchema;
+import io.swagger.v3.oas.models.media.IntegerSchema;
 import io.swagger.v3.oas.models.parameters.Parameter;
 import io.swagger.v3.oas.models.parameters.RequestBody;
 import io.swagger.v3.oas.models.responses.ApiResponse;
@@ -37,7 +39,7 @@ public class BootcampOpenApiConfig {
                 .info(new Info()
                         .title("ms-bootcamp API")
                         .version("1.0.0")
-                        .description("API para registrar bootcamps. No implementa autenticación; el endpoint de registro valida la cabecera X-Role como control declarativo de rol."));
+                        .description("API para registrar y listar bootcamps. No implementa autenticación; las rutas validan X-Role como control declarativo de rol."));
     }
 
     @Bean
@@ -50,10 +52,58 @@ public class BootcampOpenApiConfig {
             ModelConverters converters = ModelConverters.getInstance();
             converters.read(BootcampRequest.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(BootcampResponse.class).forEach(openApi.getComponents()::addSchemas);
+            converters.readAll(BootcampPageResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(ErrorResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(ErrorDetail.class).forEach(openApi.getComponents()::addSchemas);
-            openApi.path("/bootcamps", new PathItem().post(registerBootcampOperation()));
+            openApi.path("/bootcamps", new PathItem().post(registerBootcampOperation()).get(listBootcampsOperation()));
         };
+    }
+
+    private Operation listBootcampsOperation() {
+        return new Operation()
+                .operationId("listBootcamps")
+                .tags(List.of("Bootcamps"))
+                .summary("Listar bootcamps")
+                .description("""
+                        Pagina y ordena los bootcamps antes de consultar sus capacidades.
+                        El desempate siempre es por id ascendente. La cantidad considera las asociaciones
+                        almacenadas, incluso si una capacidad ya no existe; esas capacidades se omiten.
+                        Una falla del servicio de capacidades produce 503 sin resultados parciales.
+                        Requiere X-Role: ADMIN; esta cabecera no autentica al consumidor.
+                        """)
+                .addParametersItem(new Parameter().name("X-Role").in("header").required(true)
+                        .description("Control declarativo de rol; no autentica al consumidor.")
+                        .schema(new StringSchema()._enum(List.of("ADMIN"))))
+                .addParametersItem(new Parameter().name("page").in("query").description("Página desde cero.")
+                        .schema(new IntegerSchema().minimum(java.math.BigDecimal.ZERO)._default(0)))
+                .addParametersItem(new Parameter().name("size").in("query").description("Elementos por página, entre 1 y 100.")
+                        .schema(new IntegerSchema().minimum(java.math.BigDecimal.ONE)
+                                .maximum(java.math.BigDecimal.valueOf(100))._default(10)))
+                .addParametersItem(new Parameter().name("sortBy").in("query")
+                        .description("Campo por el que se ordena.")
+                        .schema(new StringSchema()._enum(List.of("nombre", "cantidadCapacidades"))._default("nombre")))
+                .addParametersItem(new Parameter().name("direction").in("query")
+                        .description("Dirección del orden, sin distinguir mayúsculas.")
+                        .schema(new StringSchema().pattern("^([aA][sS][cC]|[dD][eE][sS][cC])$")._default("ASC")))
+                .responses(new ApiResponses()
+                        .addApiResponse("200", new ApiResponse().description("Página de bootcamps; content puede estar vacío.")
+                                .content(json(new Schema<>().$ref("#/components/schemas/BootcampPageResponse"),
+                                        "Página", Map.of(
+                                                "content", List.of(Map.of("id", 1, "nombre", "Java",
+                                                        "descripcion", "Formación", "fechaLanzamiento", "2027-01-15",
+                                                        "duracionDias", 30, "capacidades", List.of(Map.of(
+                                                                "id", 2, "nombre", "Backend", "tecnologias",
+                                                                List.of(Map.of("id", 3, "nombre", "Java")))))),
+                                                "totalElements", 1, "totalPages", 1, "page", 0,
+                                                "size", 10, "sortBy", "nombre", "direction", "ASC"))))
+                        .addApiResponse("400", errorResponse("Parámetros inválidos", "Solicitud inválida",
+                                "400-BOOTCAMP-07", null, "Los parámetros de paginación u orden son inválidos."))
+                        .addApiResponse("403", errorResponse("Cabecera de rol inválida o ausente", "Acceso denegado",
+                                "403-BOOTCAMP-02", "X-Role", "Se requiere el rol ADMIN para listar bootcamps."))
+                        .addApiResponse("503", errorResponse("Servicio de capacidades no disponible", "Servicio no disponible",
+                                "503-BOOTCAMP-01", null, "El servicio de capacidades no está disponible."))
+                        .addApiResponse("500", errorResponse("Error interno", "Error interno",
+                                "500", null, "Something went wrong, please try again")));
     }
 
     private Operation registerBootcampOperation() {
