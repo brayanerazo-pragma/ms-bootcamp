@@ -1,6 +1,7 @@
 package com.example.resilient_api.infrastructure.adapters.persistenceadapter;
 
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampDeletion;
 import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.BootcampPage;
 import com.example.resilient_api.domain.spi.BootcampPersistencePort;
@@ -17,6 +18,7 @@ import reactor.core.publisher.Mono;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -90,4 +92,89 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
     }
 
     private record CapacityLink(Long bootcampId, Long capacityId) {}
+
+    @Override
+    @Transactional
+    public Mono<BootcampDeletion> delete(Long bootcampId, String operationKey) {
+        return databaseClient.sql("SELECT id FROM bootcamps WHERE id = :id FOR UPDATE")
+                .bind("id", bootcampId)
+                .map((row, metadata) -> row.get("id", Long.class))
+                .one()
+                .flatMap(id -> findExclusiveCapacities(bootcampId))
+                .flatMap(capacidadIds -> databaseClient.sql("DELETE FROM bootcamps WHERE id = :id")
+                        .bind("id", bootcampId).then()
+                        .then(savePending(new BootcampDeletion(bootcampId, operationKey, capacidadIds, false))));
+    }
+
+    /**
+     * Bloquea todas las asociaciones de las capacidades del bootcamp para que otra eliminación
+     * concurrente no considere compartida una capacidad que está a punto de quedar huérfana.
+     */
+    private Mono<List<Long>> findExclusiveCapacities(Long bootcampId) {
+        return databaseClient.sql("""
+                        SELECT capacidad_id, bootcamp_id FROM bootcamp_capacidades
+                        WHERE capacidad_id IN (SELECT capacidad_id FROM bootcamp_capacidades WHERE bootcamp_id = :id)
+                        ORDER BY capacidad_id, bootcamp_id
+                        FOR UPDATE
+                        """)
+                .bind("id", bootcampId)
+                .map((row, metadata) -> new CapacityLink(row.get("bootcamp_id", Long.class),
+                        row.get("capacidad_id", Long.class)))
+                .all()
+                .collectMultimap(CapacityLink::capacityId, CapacityLink::bootcampId)
+                .map(owners -> owners.entrySet().stream()
+                        .filter(entry -> entry.getValue().stream().allMatch(bootcampId::equals))
+                        .map(Map.Entry::getKey).sorted().toList());
+    }
+
+    private Mono<BootcampDeletion> savePending(BootcampDeletion deletion) {
+        if (deletion.capacidadIds().isEmpty()) {
+            return Mono.just(deletion);
+        }
+        return databaseClient.sql("""
+                        INSERT INTO bootcamp_eliminaciones (bootcamp_id, operation_key, estado)
+                        VALUES (:id, :key, 'PENDIENTE')
+                        """)
+                .bind("id", deletion.bootcampId()).bind("key", deletion.operationKey()).then()
+                .thenMany(Flux.fromIterable(deletion.capacidadIds()).concatMap(capacidadId -> databaseClient.sql("""
+                                INSERT INTO bootcamp_eliminacion_capacidades (bootcamp_id, capacidad_id)
+                                VALUES (:id, :capacidadId)
+                                """)
+                        .bind("id", deletion.bootcampId()).bind("capacidadId", capacidadId).then()))
+                .then(Mono.just(deletion));
+    }
+
+    @Override
+    public Mono<BootcampDeletion> findDeletion(Long bootcampId) {
+        return databaseClient.sql("""
+                        SELECT e.operation_key, e.estado, c.capacidad_id
+                        FROM bootcamp_eliminaciones e
+                        JOIN bootcamp_eliminacion_capacidades c ON c.bootcamp_id = e.bootcamp_id
+                        WHERE e.bootcamp_id = :id
+                        ORDER BY c.capacidad_id
+                        """)
+                .bind("id", bootcampId)
+                .map((row, metadata) -> new PendingRow(row.get("operation_key", String.class),
+                        row.get("estado", String.class), row.get("capacidad_id", Long.class)))
+                .all()
+                .collectList()
+                .filter(rows -> !rows.isEmpty())
+                .map(rows -> new BootcampDeletion(bootcampId, rows.get(0).operationKey(),
+                        rows.stream().map(PendingRow::capacidadId).toList(),
+                        "REVISION".equals(rows.get(0).estado())));
+    }
+
+    @Override
+    public Mono<Void> completeDeletion(Long bootcampId) {
+        return databaseClient.sql("DELETE FROM bootcamp_eliminaciones WHERE bootcamp_id = :id")
+                .bind("id", bootcampId).then();
+    }
+
+    @Override
+    public Mono<Void> markDeletionInReview(Long bootcampId) {
+        return databaseClient.sql("UPDATE bootcamp_eliminaciones SET estado = 'REVISION' WHERE bootcamp_id = :id")
+                .bind("id", bootcampId).then();
+    }
+
+    private record PendingRow(String operationKey, String estado, Long capacidadId) {}
 }
