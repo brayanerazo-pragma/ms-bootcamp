@@ -2,8 +2,10 @@ package com.example.resilient_api.infrastructure.entrypoints.mapper;
 
 import com.example.resilient_api.application.config.MapStructConfig;
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampDeletionResult;
 import com.example.resilient_api.domain.model.BootcampDetailsPage;
 import com.example.resilient_api.domain.model.BootcampListQuery;
+import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampDeletionResponse;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampRequest;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampResponse;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampListItemResponse;
@@ -24,6 +26,8 @@ public interface BootcampMapper {
     @Mapping(target = "fechaLanzamiento", source = "bootcamp.fechaLanzamiento")
     @Mapping(target = "duracionDias", source = "bootcamp.duracionDias")
     BootcampListItemResponse toListItem(BootcampDetailsPage.Item item);
+
+    BootcampDeletionResponse toDeletionResponse(BootcampDeletionResult result);
 
     default BootcampPageResponse toPageResponse(BootcampDetailsPage page, BootcampListQuery query) {
         long totalPages = page.totalElements() / query.size()

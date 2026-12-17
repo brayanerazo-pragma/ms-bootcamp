@@ -1,6 +1,7 @@
 package com.example.resilient_api.infrastructure.adapters.persistenceadapter;
 
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampDeletion;
 import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -39,6 +40,7 @@ class BootcampPersistenceIntegrationTest {
 
     private static HttpServer capacityServer;
     private static final AtomicReference<String> REQUEST_BODY = new AtomicReference<>();
+    private static final AtomicReference<String> DELETION_BODY = new AtomicReference<>();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) throws IOException {
@@ -55,6 +57,15 @@ class BootcampPersistenceIntegrationTest {
                     : "[]").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(authorized ? 200 : 403, body.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(body);
+            }
+        });
+        capacityServer.createContext("/capacidades/eliminaciones", exchange -> {
+            DELETION_BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] body = "{\"operationId\":\"op\",\"pending\":false,\"results\":[]}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, body.length);
             try (var output = exchange.getResponseBody()) {
                 output.write(body);
             }
@@ -108,6 +119,34 @@ class BootcampPersistenceIntegrationTest {
                 .jsonPath("$.content[0].capacidades[0].nombre").isEqualTo("Backend")
                 .jsonPath("$.content[0].capacidades[0].tecnologias[0].nombre").isEqualTo("Java");
         assertThat(REQUEST_BODY.get()).isEqualTo("{\"ids\":[3]}");
+    }
+
+    @Test
+    void deletesOnlyExclusiveCapacitiesAndKeepsPendingStateInMysql() {
+        Long first = adapter.save(new Bootcamp(null, "Eliminar A", "A", LocalDate.of(2028, 1, 1), 1,
+                List.of(901L, 902L))).block().id();
+        Long second = adapter.save(new Bootcamp(null, "Eliminar B", "B", LocalDate.of(2028, 1, 1), 1,
+                List.of(902L))).block().id();
+        Long third = adapter.save(new Bootcamp(null, "Eliminar C", "C", LocalDate.of(2028, 1, 1), 1,
+                List.of(903L))).block().id();
+
+        webClient.delete().uri("/bootcamps/" + first).header("X-Role", "ADMIN")
+                .exchange().expectStatus().isOk().expectBody().jsonPath("$.pending").isEqualTo(false);
+        assertThat(DELETION_BODY.get()).isEqualTo("{\"ids\":[901]}");
+        webClient.delete().uri("/bootcamps/" + first).header("X-Role", "ADMIN")
+                .exchange().expectStatus().isNotFound();
+        webClient.delete().uri("/bootcamps/" + second).header("X-Role", "ADMIN")
+                .exchange().expectStatus().isOk();
+        assertThat(DELETION_BODY.get()).isEqualTo("{\"ids\":[902]}");
+
+        StepVerifier.create(adapter.delete(third, "00000000-0000-0000-0000-000000000903"))
+                .expectNext(new BootcampDeletion(third, "00000000-0000-0000-0000-000000000903", List.of(903L), false))
+                .verifyComplete();
+        StepVerifier.create(adapter.markDeletionInReview(third).then(adapter.findDeletion(third)))
+                .assertNext(deletion -> assertThat(deletion.inReview()).isTrue())
+                .verifyComplete();
+        StepVerifier.create(adapter.completeDeletion(third).then(adapter.findDeletion(third)))
+                .verifyComplete();
     }
 
     private void assertNames(BootcampListQuery query, String... names) {

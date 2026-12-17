@@ -67,11 +67,13 @@ public class GlobalWebExceptionHandler implements WebExceptionHandler {
     private ErrorDetails detailsFor(Throwable exception) {
         if (exception instanceof BusinessException businessException) {
             TechnicalMessage message = businessException.getTechnicalMessage();
-            HttpStatus status = message == TechnicalMessage.BOOTCAMP_NAME_ALREADY_EXISTS
-                    ? HttpStatus.CONFLICT
-                    : message == TechnicalMessage.BOOTCAMP_ROLE_REQUIRED || message == TechnicalMessage.BOOTCAMP_LIST_ROLE_REQUIRED
-                    ? HttpStatus.FORBIDDEN
-                    : HttpStatus.BAD_REQUEST;
+            HttpStatus status = switch (message) {
+                case BOOTCAMP_NAME_ALREADY_EXISTS, BOOTCAMP_DELETION_IN_REVIEW -> HttpStatus.CONFLICT;
+                case BOOTCAMP_ROLE_REQUIRED, BOOTCAMP_LIST_ROLE_REQUIRED, BOOTCAMP_DELETE_ROLE_REQUIRED ->
+                        HttpStatus.FORBIDDEN;
+                case BOOTCAMP_NOT_FOUND -> HttpStatus.NOT_FOUND;
+                default -> HttpStatus.BAD_REQUEST;
+            };
             return new ErrorDetails(status, message);
         }
         if (exception instanceof TechnicalException technicalException

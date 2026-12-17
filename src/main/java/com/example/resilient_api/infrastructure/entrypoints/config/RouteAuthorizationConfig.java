@@ -21,4 +21,10 @@ public class RouteAuthorizationConfig {
         return new RouteRoleRule(HttpMethod.GET, "/bootcamps", Set.of("ADMIN"),
                 TechnicalMessage.BOOTCAMP_LIST_ROLE_REQUIRED);
     }
+
+    @Bean
+    public RouteRoleRule bootcampDeletionRule() {
+        return new RouteRoleRule(HttpMethod.DELETE, "/bootcamps/{id}", Set.of("ADMIN"),
+                TechnicalMessage.BOOTCAMP_DELETE_ROLE_REQUIRED);
+    }
 }

@@ -3,6 +3,8 @@ package com.example.resilient_api.domain.usecase;
 import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.BusinessException;
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampDeletion;
+import com.example.resilient_api.domain.model.BootcampDeletionResult;
 import com.example.resilient_api.domain.model.BootcampDetailsPage;
 import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.Capacity;
@@ -14,6 +16,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -53,5 +56,36 @@ public class BootcampUseCase {
                         page.totalElements());
             });
         });
+    }
+
+    /**
+     * Borra el bootcamp localmente y luego pide a ms-capacidad borrar sus capacidades exclusivas.
+     * Si quedó un pendiente de un intento anterior, lo retoma con la misma clave e IDs.
+     */
+    public Mono<BootcampDeletionResult> delete(Long bootcampId) {
+        return persistencePort.findDeletion(bootcampId)
+                .switchIfEmpty(Mono.defer(() -> persistencePort.delete(bootcampId, UUID.randomUUID().toString())))
+                // Otra solicitud concurrente pudo borrarlo y dejar el pendiente.
+                .switchIfEmpty(Mono.defer(() -> persistencePort.findDeletion(bootcampId)))
+                .switchIfEmpty(Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_NOT_FOUND)))
+                .flatMap(this::deleteExclusiveCapacities);
+    }
+
+    private Mono<BootcampDeletionResult> deleteExclusiveCapacities(BootcampDeletion deletion) {
+        Long bootcampId = deletion.bootcampId();
+        if (deletion.inReview()) {
+            return Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_DELETION_IN_REVIEW));
+        }
+        if (deletion.capacidadIds().isEmpty()) {
+            return Mono.just(new BootcampDeletionResult(bootcampId, false, List.of()));
+        }
+        return capacityGateway.deleteCapacities(deletion.operationKey(), deletion.capacidadIds())
+                .flatMap(reply -> switch (reply.outcome()) {
+                    case COMPLETED -> persistencePort.completeDeletion(bootcampId)
+                            .thenReturn(new BootcampDeletionResult(bootcampId, false, reply.capacidades()));
+                    case PENDING -> Mono.just(new BootcampDeletionResult(bootcampId, true, reply.capacidades()));
+                    case CONFLICT -> persistencePort.markDeletionInReview(bootcampId)
+                            .then(Mono.<BootcampDeletionResult>error(new BusinessException(TechnicalMessage.BOOTCAMP_DELETION_IN_REVIEW)));
+                });
     }
 }
