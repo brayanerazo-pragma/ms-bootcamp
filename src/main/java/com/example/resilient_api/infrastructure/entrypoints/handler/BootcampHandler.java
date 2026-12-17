@@ -1,0 +1,31 @@
+package com.example.resilient_api.infrastructure.entrypoints.handler;
+
+import com.example.resilient_api.domain.usecase.BootcampUseCase;
+import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampRequest;
+import com.example.resilient_api.infrastructure.entrypoints.mapper.BootcampMapper;
+import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.server.ServerRequest;
+import org.springframework.web.reactive.function.server.ServerResponse;
+import org.springframework.web.server.ServerWebInputException;
+import reactor.core.publisher.Mono;
+
+@Component
+@RequiredArgsConstructor
+public class BootcampHandler {
+    private final BootcampUseCase bootcampUseCase;
+    private final BootcampMapper mapper;
+
+    public Mono<ServerResponse> register(ServerRequest request) {
+        return request.bodyToMono(BootcampRequest.class)
+                .switchIfEmpty(Mono.error(new ServerWebInputException("Request body is required")))
+                .map(mapper::toModel)
+                .flatMap(bootcampUseCase::register)
+                .map(mapper::toResponse)
+                .flatMap(response -> ServerResponse.status(HttpStatus.CREATED)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .bodyValue(response));
+    }
+}

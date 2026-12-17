@@ -7,16 +7,22 @@ import lombok.RequiredArgsConstructor;
 @Getter
 public enum TechnicalMessage {
 
-    INTERNAL_ERROR("500","Something went wrong, please try again", ""),
-    INTERNAL_ERROR_IN_ADAPTERS("PRC501","Something went wrong in adapters, please try again", ""),
+    INTERNAL_ERROR("500", "Something went wrong, please try again", ""),
+    INTERNAL_ERROR_IN_ADAPTERS("PRC501", "Something went wrong in adapters, please try again", ""),
     INVALID_REQUEST("400", "Bad Request, please verify data", ""),
     INVALID_PARAMETERS(INVALID_REQUEST.getCode(), "Bad Parameters, please verify data", ""),
-    INVALID_EMAIL("403", "Invalid email, please verify", "email"),
-    INVALID_MESSAGE_ID("404", "Invalid Message ID, please verify", "messageId"),
+    RESOURCE_NOT_FOUND("404", "Resource not found", ""),
+    UNSUPPORTED_MEDIA_TYPE("415", "Unsupported media type", ""),
     UNSUPPORTED_OPERATION("501", "Method not supported, please try again", ""),
-    USER_CREATED("201", "User created successfully", ""),
-    ADAPTER_RESPONSE_NOT_FOUND("404-0", "invalid email, please verify", ""),
-    USER_ALREADY_EXISTS("400","El usuario ya está registrado." ,"" );
+    BOOTCAMP_CREATED("201", "Bootcamp registrado correctamente.", ""),
+    BOOTCAMP_INVALID_NAME("400-BOOTCAMP-01", "El nombre es obligatorio y no debe superar 50 caracteres.", "nombre"),
+    BOOTCAMP_INVALID_DESCRIPTION("400-BOOTCAMP-02", "La descripción es obligatoria y no debe superar 100 caracteres.", "descripcion"),
+    BOOTCAMP_INVALID_LAUNCH_DATE("400-BOOTCAMP-03", "La fecha de lanzamiento debe ser futura y usar el formato yyyy-MM-dd.", "fechaLanzamiento"),
+    BOOTCAMP_INVALID_DURATION("400-BOOTCAMP-04", "La duración debe ser un entero positivo expresado en días.", "duracionDias"),
+    BOOTCAMP_INVALID_CAPACITY_COUNT("400-BOOTCAMP-05", "El bootcamp debe asociar entre 1 y 4 capacidades.", "capacidadIds"),
+    BOOTCAMP_INVALID_CAPACITY_IDS("400-BOOTCAMP-06", "Los IDs de capacidades deben ser positivos y no repetirse.", "capacidadIds"),
+    BOOTCAMP_NAME_ALREADY_EXISTS("409-BOOTCAMP-01", "Ya existe un bootcamp con ese nombre.", "nombre"),
+    BOOTCAMP_ROLE_REQUIRED("403-BOOTCAMP-01", "Se requiere el rol ADMIN para registrar bootcamps.", "X-Role");
 
     private final String code;
     private final String message;

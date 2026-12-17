@@ -1,0 +1,67 @@
+package com.example.resilient_api.domain.model;
+
+import com.example.resilient_api.domain.enums.TechnicalMessage;
+import com.example.resilient_api.domain.exceptions.BusinessException;
+
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+public record Bootcamp(
+        Long id,
+        String nombre,
+        String descripcion,
+        LocalDate fechaLanzamiento,
+        Integer duracionDias,
+        List<Long> capacidadIds) {
+
+    public Bootcamp {
+        capacidadIds = capacidadIds == null
+                ? null
+                : Collections.unmodifiableList(new ArrayList<>(capacidadIds));
+    }
+
+    public static Bootcamp validateForRegistration(Bootcamp bootcamp, LocalDate today) {
+        if (bootcamp == null) {
+            throw new BusinessException(TechnicalMessage.INVALID_REQUEST);
+        }
+
+        String normalizedName = bootcamp.nombre == null ? null : bootcamp.nombre.strip();
+        String normalizedDescription = bootcamp.descripcion == null ? null : bootcamp.descripcion.strip();
+
+        if (normalizedName == null || normalizedName.isBlank() || codePointLength(normalizedName) > 50) {
+            throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_NAME);
+        }
+        if (normalizedDescription == null || normalizedDescription.isBlank()
+                || codePointLength(normalizedDescription) > 100) {
+            throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_DESCRIPTION);
+        }
+        if (bootcamp.fechaLanzamiento == null || !bootcamp.fechaLanzamiento.isAfter(today)) {
+            throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_LAUNCH_DATE);
+        }
+        if (bootcamp.duracionDias == null || bootcamp.duracionDias <= 0) {
+            throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_DURATION);
+        }
+        List<Long> capacidadIds = bootcamp.capacidadIds;
+        if (capacidadIds == null || capacidadIds.isEmpty() || capacidadIds.size() > 4) {
+            throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_CAPACITY_COUNT);
+        }
+
+        Set<Long> uniqueIds = new HashSet<>();
+        for (Long capacidadId : capacidadIds) {
+            if (capacidadId == null || capacidadId <= 0 || !uniqueIds.add(capacidadId)) {
+                throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_CAPACITY_IDS);
+            }
+        }
+
+        return new Bootcamp(bootcamp.id, normalizedName, normalizedDescription,
+                bootcamp.fechaLanzamiento, bootcamp.duracionDias, capacidadIds);
+    }
+
+    private static int codePointLength(String value) {
+        return value.codePointCount(0, value.length());
+    }
+}
