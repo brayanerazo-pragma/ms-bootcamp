@@ -2,6 +2,8 @@ package com.example.resilient_api.infrastructure.adapters.capacityadapter;
 
 import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.TechnicalException;
+import com.example.resilient_api.domain.model.CapacityDeletion;
+import com.example.resilient_api.domain.model.CapacityDeletionReply;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -103,6 +105,79 @@ class CapacityClientTest {
     void reportsMissingServiceConfigurationWithoutCallingNetwork() {
         var client = new CapacityClient(WebClient.builder(), new CapacityClientMapperImpl(), "", Duration.ofSeconds(1));
         StepVerifier.create(client.findByIds(List.of(1L))).expectError(TechnicalException.class).verify();
+    }
+
+    @Test
+    void sendsCapacityDeletionWithIdempotencyKeyAndMapsCompletedReply() {
+        List<String> bodies = new ArrayList<>();
+        var builder = WebClient.builder().exchangeFunction(request -> {
+            assertThat(request.url().getPath()).isEqualTo("/capacidades/eliminaciones");
+            assertThat(request.headers().getFirst("X-Role")).isEqualTo("ADMIN");
+            assertThat(request.headers().getFirst("Idempotency-Key")).isEqualTo("key-1");
+            var mockRequest = new MockClientHttpRequest(request.method(), request.url());
+            return request.writeTo(mockRequest, ExchangeStrategies.withDefaults())
+                    .then(Mono.defer(mockRequest::getBodyAsString))
+                    .doOnNext(bodies::add)
+                    .thenReturn(json(HttpStatus.OK, """
+                            {"operationId":"op","pending":false,"results":[
+                              {"id":5,"status":"ELIMINADA"},{"id":6,"status":"INEXISTENTE"}]}
+                            """));
+        });
+        StepVerifier.create(client(builder, Duration.ofSeconds(1)).deleteCapacities("key-1", List.of(5L, 6L)))
+                .expectNext(new CapacityDeletionReply(CapacityDeletionReply.Outcome.COMPLETED, List.of(
+                        new CapacityDeletion(5L, CapacityDeletion.Status.ELIMINADA),
+                        new CapacityDeletion(6L, CapacityDeletion.Status.INEXISTENTE))))
+                .verifyComplete();
+        assertThat(bodies).containsExactly("{\"ids\":[5,6]}");
+    }
+
+    @Test
+    void mapsAcceptedDeletionAsPending() {
+        var builder = WebClient.builder().exchangeFunction(request -> Mono.just(json(HttpStatus.ACCEPTED, """
+                {"operationId":"op","pending":true,"results":[{"id":5,"status":"PENDIENTE"}]}
+                """)));
+        StepVerifier.create(client(builder, Duration.ofSeconds(1)).deleteCapacities("key", List.of(5L)))
+                .expectNext(CapacityDeletionReply.pending(List.of(5L)))
+                .verifyComplete();
+    }
+
+    @Test
+    void mapsClientErrorsAsConflictWithoutRetrying() {
+        AtomicInteger calls = new AtomicInteger();
+        var builder = WebClient.builder().exchangeFunction(request -> {
+            calls.incrementAndGet();
+            return Mono.just(json(HttpStatus.CONFLICT, "{}"));
+        });
+        StepVerifier.create(client(builder, Duration.ofSeconds(1)).deleteCapacities("key", List.of(5L)))
+                .expectNext(new CapacityDeletionReply(CapacityDeletionReply.Outcome.CONFLICT, List.of()))
+                .verifyComplete();
+        assertThat(calls).hasValue(1);
+    }
+
+    @Test
+    void keepsDeletionPendingAfterServerErrorsAndTimeouts() {
+        AtomicInteger calls = new AtomicInteger();
+        var serverErrors = WebClient.builder().exchangeFunction(request -> {
+            calls.incrementAndGet();
+            return Mono.just(json(HttpStatus.SERVICE_UNAVAILABLE, "detail"));
+        });
+        StepVerifier.create(client(serverErrors, Duration.ofSeconds(1)).deleteCapacities("key", List.of(5L)))
+                .expectNext(CapacityDeletionReply.pending(List.of(5L)))
+                .verifyComplete();
+        assertThat(calls).hasValue(3);
+
+        var timeouts = WebClient.builder().exchangeFunction(request -> Mono.never());
+        StepVerifier.create(client(timeouts, Duration.ofMillis(20)).deleteCapacities("key", List.of(5L)))
+                .expectNext(CapacityDeletionReply.pending(List.of(5L)))
+                .verifyComplete();
+    }
+
+    @Test
+    void keepsDeletionPendingWhenServiceIsNotConfigured() {
+        var client = new CapacityClient(WebClient.builder(), new CapacityClientMapperImpl(), "", Duration.ofSeconds(1));
+        StepVerifier.create(client.deleteCapacities("key", List.of(5L)))
+                .expectNext(CapacityDeletionReply.pending(List.of(5L)))
+                .verifyComplete();
     }
 
     private CapacityClient client(WebClient.Builder builder, Duration timeout) {

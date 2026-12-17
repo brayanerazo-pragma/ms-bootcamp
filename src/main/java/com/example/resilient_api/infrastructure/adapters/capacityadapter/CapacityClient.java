@@ -3,12 +3,14 @@ package com.example.resilient_api.infrastructure.adapters.capacityadapter;
 import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.TechnicalException;
 import com.example.resilient_api.domain.model.Capacity;
+import com.example.resilient_api.domain.model.CapacityDeletionReply;
 import com.example.resilient_api.domain.spi.CapacityGateway;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.ParameterizedTypeReference;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
+import org.springframework.web.reactive.function.client.ClientResponse;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientRequestException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
@@ -62,6 +64,46 @@ public class CapacityClient implements CapacityGateway {
                         .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
                 .map(responses -> responses.stream().map(mapper::toModel).toList())
                 .onErrorMap(error -> new TechnicalException(error, TechnicalMessage.CAPACITY_SERVICE_UNAVAILABLE));
+    }
+
+    @Override
+    public Mono<CapacityDeletionReply> deleteCapacities(String operationKey, List<Long> ids) {
+        if (!configured) {
+            log.warn("CAPACITY_SERVICE_BASE_URL is not configured; capacity deletion stays pending");
+            return Mono.just(CapacityDeletionReply.pending(ids));
+        }
+        return client.post().uri("/capacidades/eliminaciones")
+                .header("X-Role", "ADMIN")
+                .header("Idempotency-Key", operationKey)
+                .contentType(MediaType.APPLICATION_JSON)
+                .bodyValue(new IdsRequest(ids))
+                .exchangeToMono(this::toDeletionReply)
+                .timeout(timeout)
+                .retryWhen(Retry.backoff(2, Duration.ofMillis(200))
+                        .filter(this::isTransient)
+                        .onRetryExhaustedThrow((spec, signal) -> signal.failure()))
+                .onErrorResume(error -> {
+                    log.warn("Capacity deletion {} stays pending: {}", operationKey, error.getClass().getName());
+                    return Mono.just(CapacityDeletionReply.pending(ids));
+                });
+    }
+
+    private Mono<CapacityDeletionReply> toDeletionReply(ClientResponse response) {
+        return switch (response.statusCode().value()) {
+            case 200 -> readDeletionBody(response, CapacityDeletionReply.Outcome.COMPLETED);
+            case 202 -> readDeletionBody(response, CapacityDeletionReply.Outcome.PENDING);
+            default -> response.statusCode().is4xxClientError()
+                    ? response.releaseBody().thenReturn(
+                            new CapacityDeletionReply(CapacityDeletionReply.Outcome.CONFLICT, List.of()))
+                    : response.createError();
+        };
+    }
+
+    private Mono<CapacityDeletionReply> readDeletionBody(ClientResponse response, CapacityDeletionReply.Outcome outcome) {
+        return response.bodyToMono(CapacityDeletionClientDto.class)
+                .switchIfEmpty(Mono.error(new IllegalStateException("Empty capacity deletion response")))
+                .map(body -> new CapacityDeletionReply(outcome,
+                        body.results().stream().map(mapper::toModel).toList()));
     }
 
     private boolean isTransient(Throwable error) {
