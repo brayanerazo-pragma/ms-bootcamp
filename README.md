@@ -1,5 +1,10 @@
 # Base de datos local de bootcamps
 
+El servidor HTTP escucha en `8083` por defecto y se puede cambiar con
+`SERVER_PORT`. Para conectar con `ms-capacidad` local, configura
+`CAPACITY_SERVICE_BASE_URL=http://localhost:8082`. Los puertos HTTP son
+independientes de los puertos de las bases de datos.
+
 Copia `.env.example` a `.env` si no existe y define `DB_PASSWORD` y
 `MYSQL_ROOT_PASSWORD` locales. Ejecuta `docker compose up -d` desde este
 repositorio y espera a que `docker compose ps` indique un MySQL saludable.
@@ -55,3 +60,35 @@ o no se puede leer su respuesta, se devuelve 503 sin datos parciales.
 
 La documentacion interactiva esta en `/swagger-ui.html` y OpenAPI en
 `/v3/api-docs`.
+
+## Eliminar bootcamps
+
+`DELETE /bootcamps/{id}` requiere una unica cabecera `X-Role: ADMIN` (403 si
+falta) y un `id` entero positivo (400 si no lo es). Borra el bootcamp y sus
+asociaciones en una transaccion local y luego pide a `ms-capacidad`
+(`POST /capacidades/eliminaciones`, HU-6A) borrar solo las capacidades que no
+usa ningun otro bootcamp. La respuesta es
+`{"bootcampId":1,"pending":false,"capacidades":[{"id":2,"status":"ELIMINADA"}]}`.
+
+| Codigo | Significado |
+|---|---|
+| 200 | Eliminacion terminada, o el bootcamp no tenia capacidades exclusivas. |
+| 202 | El bootcamp ya se borro, pero `ms-capacidad` no termino (no disponible, timeout o 202). |
+| 404 | No existe el bootcamp ni una eliminacion pendiente con ese ID. |
+| 409 | `ms-capacidad` rechazo la operacion; queda en revision y no se reintenta. |
+
+Ante 202, repite el mismo `DELETE`: se reutilizan la misma `Idempotency-Key` y
+los mismos IDs guardados en `bootcamp_eliminaciones` y
+`bootcamp_eliminacion_capacidades`. No hay reintentos en segundo plano. Una
+eliminacion en revision responde 409 hasta que se resuelva manualmente. Si la
+respuesta de capacidad no confirma la clave, todos los IDs y estados esperados,
+la operacion permanece pendiente para evitar una confirmacion incompleta.
+
+`schema.sql` crea el indice `idx_bootcamp_capacidades_capacidad` solo al crear
+la tabla `bootcamp_capacidades`. En bases existentes agregalo manualmente:
+`ALTER TABLE bootcamp_capacidades ADD INDEX idx_bootcamp_capacidades_capacidad (capacidad_id, bootcamp_id);`
+
+Limitaciones: no hay atomicidad distribuida entre micros; dos eliminaciones
+concurrentes que comparten capacidades pueden provocar un deadlock en MySQL
+(500); y un bootcamp registrado durante la eliminacion puede asociarse a una
+capacidad que se esta borrando.

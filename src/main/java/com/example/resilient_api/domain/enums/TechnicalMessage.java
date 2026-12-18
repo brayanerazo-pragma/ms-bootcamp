@@ -25,6 +25,10 @@ public enum TechnicalMessage {
     BOOTCAMP_ROLE_REQUIRED("403-BOOTCAMP-01", "Se requiere el rol ADMIN para registrar bootcamps.", "X-Role"),
     BOOTCAMP_LIST_ROLE_REQUIRED("403-BOOTCAMP-02", "Se requiere el rol ADMIN para listar bootcamps.", "X-Role"),
     BOOTCAMP_INVALID_LIST_QUERY("400-BOOTCAMP-07", "Los parámetros de paginación u orden son inválidos.", ""),
+    BOOTCAMP_INVALID_ID("400-BOOTCAMP-08", "El ID del bootcamp debe ser un entero positivo.", "id"),
+    BOOTCAMP_DELETE_ROLE_REQUIRED("403-BOOTCAMP-03", "Se requiere el rol ADMIN para eliminar bootcamps.", "X-Role"),
+    BOOTCAMP_NOT_FOUND("404-BOOTCAMP-01", "El bootcamp no existe.", "id"),
+    BOOTCAMP_DELETION_IN_REVIEW("409-BOOTCAMP-02", "La eliminación de capacidades fue rechazada y requiere revisión.", "id"),
     CAPACITY_SERVICE_UNAVAILABLE("503-BOOTCAMP-01", "El servicio de capacidades no está disponible.", "");
 
     private final String code;

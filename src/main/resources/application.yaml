@@ -1,3 +1,6 @@
+server:
+  port: ${SERVER_PORT:8083}
+
 spring:
   application:
     name: ms-bootcamp
@@ -11,7 +14,7 @@ spring:
       schema-locations: classpath:schema.sql
 
 capacity-service:
-  base-url: ${CAPACITY_SERVICE_BASE_URL:}
+  base-url: ${CAPACITY_SERVICE_BASE_URL:http://localhost:8082}
   timeout: ${CAPACITY_SERVICE_TIMEOUT:2s}
 
 management:

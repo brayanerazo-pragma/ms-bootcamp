@@ -17,5 +17,24 @@ CREATE TABLE IF NOT EXISTS bootcamp_capacidades (
     CONSTRAINT uq_bootcamp_capacidad UNIQUE (bootcamp_id, capacidad_id),
     CONSTRAINT chk_bootcamp_capacidad_id CHECK (capacidad_id > 0),
     CONSTRAINT fk_bootcamp_capacidad_bootcamp
-        FOREIGN KEY (bootcamp_id) REFERENCES bootcamps(id) ON DELETE CASCADE
+        FOREIGN KEY (bootcamp_id) REFERENCES bootcamps(id) ON DELETE CASCADE,
+    INDEX idx_bootcamp_capacidades_capacidad (capacidad_id, bootcamp_id)
+);
+
+-- Eliminaciones de bootcamps cuyas capacidades exclusivas siguen pendientes en ms-capacidad.
+CREATE TABLE IF NOT EXISTS bootcamp_eliminaciones (
+    bootcamp_id BIGINT NOT NULL,
+    operation_key CHAR(36) NOT NULL,
+    estado VARCHAR(20) NOT NULL,
+    PRIMARY KEY (bootcamp_id),
+    CONSTRAINT uq_bootcamp_eliminacion_key UNIQUE (operation_key),
+    CONSTRAINT chk_bootcamp_eliminacion_estado CHECK (estado IN ('PENDIENTE', 'REVISION'))
+);
+
+CREATE TABLE IF NOT EXISTS bootcamp_eliminacion_capacidades (
+    bootcamp_id BIGINT NOT NULL,
+    capacidad_id BIGINT NOT NULL,
+    PRIMARY KEY (bootcamp_id, capacidad_id),
+    CONSTRAINT fk_bootcamp_eliminacion_capacidad
+        FOREIGN KEY (bootcamp_id) REFERENCES bootcamp_eliminaciones(bootcamp_id) ON DELETE CASCADE
 );

@@ -4,6 +4,8 @@ import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.BusinessException;
 import com.example.resilient_api.domain.exceptions.TechnicalException;
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampDeletionResult;
+import com.example.resilient_api.domain.model.CapacityDeletion;
 import com.example.resilient_api.domain.model.BootcampDetailsPage;
 import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.Capacity;
@@ -288,6 +290,68 @@ class BootcampApiIntegrationTest {
         webTestClient.get().uri("/bootcamps").header("X-Role", "ADMIN").exchange()
                 .expectStatus().isEqualTo(503).expectBody(String.class)
                 .value(body -> assertThat(body).contains("503-BOOTCAMP-01").doesNotContain("private downstream details"));
+    }
+
+    @Test
+    void deleteReturnsOkWhenFinishedAndAcceptedWhenPending() {
+        var deleted = List.of(new CapacityDeletion(5L, CapacityDeletion.Status.ELIMINADA));
+        when(bootcampUseCase.delete(1L)).thenReturn(Mono.just(new BootcampDeletionResult(1L, false, deleted)));
+        when(bootcampUseCase.delete(2L)).thenReturn(Mono.just(new BootcampDeletionResult(2L, true,
+                List.of(new CapacityDeletion(5L, CapacityDeletion.Status.PENDIENTE)))));
+
+        webTestClient.delete().uri("/bootcamps/1").header("X-Role", "ADMIN").exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.bootcampId").isEqualTo(1)
+                .jsonPath("$.pending").isEqualTo(false)
+                .jsonPath("$.capacidades[0].id").isEqualTo(5)
+                .jsonPath("$.capacidades[0].status").isEqualTo("ELIMINADA");
+        webTestClient.delete().uri("/bootcamps/2").header("X-Role", "ADMIN").exchange()
+                .expectStatus().isAccepted()
+                .expectBody()
+                .jsonPath("$.pending").isEqualTo(true)
+                .jsonPath("$.capacidades[0].status").isEqualTo("PENDIENTE");
+    }
+
+    @Test
+    void deleteRejectsInvalidIdsAndMissingAdminRole() {
+        for (String id : List.of("abc", "0", "-1")) {
+            webTestClient.delete().uri("/bootcamps/" + id).header("X-Role", "ADMIN").exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody().jsonPath("$.errors[0].code").isEqualTo("400-BOOTCAMP-08")
+                    .jsonPath("$.errors[0].param").isEqualTo("id");
+        }
+        webTestClient.delete().uri("/bootcamps/1").header("X-Role", "USER").exchange()
+                .expectStatus().isForbidden()
+                .expectBody().jsonPath("$.errors[0].code").isEqualTo("403-BOOTCAMP-03");
+        verify(bootcampUseCase, never()).delete(any());
+    }
+
+    @Test
+    void deleteMapsMissingBootcampAndReviewToCentralErrors() {
+        when(bootcampUseCase.delete(1L))
+                .thenReturn(Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_NOT_FOUND)));
+        when(bootcampUseCase.delete(2L))
+                .thenReturn(Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_DELETION_IN_REVIEW)));
+
+        webTestClient.delete().uri("/bootcamps/1").header("X-Role", "ADMIN").exchange()
+                .expectStatus().isNotFound()
+                .expectBody().jsonPath("$.errors[0].code").isEqualTo("404-BOOTCAMP-01");
+        webTestClient.delete().uri("/bootcamps/2").header("X-Role", "ADMIN").exchange()
+                .expectStatus().isEqualTo(409)
+                .expectBody().jsonPath("$.errors[0].code").isEqualTo("409-BOOTCAMP-02");
+    }
+
+    @Test
+    void documentsDeleteOperation() {
+        webTestClient.get().uri("/v3/api-docs").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.paths['/bootcamps/{id}'].delete.operationId").isEqualTo("deleteBootcamp")
+                .jsonPath("$.paths['/bootcamps/{id}'].delete.responses['200']").exists()
+                .jsonPath("$.paths['/bootcamps/{id}'].delete.responses['202']").exists()
+                .jsonPath("$.paths['/bootcamps/{id}'].delete.responses['404']").exists()
+                .jsonPath("$.paths['/bootcamps/{id}'].delete.responses['409']").exists()
+                .jsonPath("$.components.schemas.BootcampDeletionResponse").exists();
     }
 
     private Bootcamp bootcamp() {

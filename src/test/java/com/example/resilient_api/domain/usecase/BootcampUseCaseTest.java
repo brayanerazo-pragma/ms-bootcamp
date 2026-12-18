@@ -3,9 +3,13 @@ package com.example.resilient_api.domain.usecase;
 import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.BusinessException;
 import com.example.resilient_api.domain.model.Bootcamp;
+import com.example.resilient_api.domain.model.BootcampDeletion;
+import com.example.resilient_api.domain.model.BootcampDeletionResult;
 import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.BootcampPage;
 import com.example.resilient_api.domain.model.Capacity;
+import com.example.resilient_api.domain.model.CapacityDeletion;
+import com.example.resilient_api.domain.model.CapacityDeletionReply;
 import com.example.resilient_api.domain.spi.BootcampPersistencePort;
 import com.example.resilient_api.domain.spi.CapacityGateway;
 import org.junit.jupiter.api.BeforeEach;
@@ -26,6 +30,8 @@ import java.util.List;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -162,6 +168,115 @@ class BootcampUseCaseTest {
         StepVerifier.create(useCase.list(query))
                 .assertNext(page -> assertThat(page.content()).isEmpty()).verifyComplete();
         verifyNoInteractions(capacityGateway);
+    }
+
+    @Test
+    void deletesBootcampAndItsExclusiveCapacities() {
+        var deleted = List.of(new CapacityDeletion(5L, CapacityDeletion.Status.ELIMINADA));
+        when(persistencePort.findDeletion(1L)).thenReturn(Mono.empty());
+        when(persistencePort.delete(eq(1L), anyString()))
+                .thenReturn(Mono.just(new BootcampDeletion(1L, "key", List.of(5L), false)));
+        when(capacityGateway.deleteCapacities("key", List.of(5L)))
+                .thenReturn(Mono.just(new CapacityDeletionReply(CapacityDeletionReply.Outcome.COMPLETED, deleted)));
+        when(persistencePort.completeDeletion(1L)).thenReturn(Mono.empty());
+
+        StepVerifier.create(useCase.delete(1L))
+                .expectNext(new BootcampDeletionResult(1L, false, deleted))
+                .verifyComplete();
+        verify(persistencePort).completeDeletion(1L);
+    }
+
+    @Test
+    void deletesBootcampWithoutExclusiveCapacitiesWithoutCallingCapacityService() {
+        when(persistencePort.findDeletion(1L)).thenReturn(Mono.empty());
+        when(persistencePort.delete(eq(1L), anyString()))
+                .thenReturn(Mono.just(new BootcampDeletion(1L, "key", List.of(), false)));
+
+        StepVerifier.create(useCase.delete(1L))
+                .expectNext(new BootcampDeletionResult(1L, false, List.of()))
+                .verifyComplete();
+        verifyNoInteractions(capacityGateway);
+    }
+
+    @Test
+    void keepsDeletionPendingWhenCapacityServiceDoesNotFinish() {
+        when(persistencePort.findDeletion(1L)).thenReturn(Mono.empty());
+        when(persistencePort.delete(eq(1L), anyString()))
+                .thenReturn(Mono.just(new BootcampDeletion(1L, "key", List.of(5L), false)));
+        when(capacityGateway.deleteCapacities("key", List.of(5L)))
+                .thenReturn(Mono.just(CapacityDeletionReply.pending(List.of(5L))));
+
+        StepVerifier.create(useCase.delete(1L))
+                .assertNext(result -> {
+                    assertThat(result.pending()).isTrue();
+                    assertThat(result.capacidades())
+                            .containsExactly(new CapacityDeletion(5L, CapacityDeletion.Status.PENDIENTE));
+                })
+                .verifyComplete();
+        verify(persistencePort, never()).completeDeletion(any());
+    }
+
+    @Test
+    void retryResumesPendingDeletionWithSameKeyAndIds() {
+        when(persistencePort.findDeletion(1L))
+                .thenReturn(Mono.just(new BootcampDeletion(1L, "same-key", List.of(5L, 6L), false)));
+        when(capacityGateway.deleteCapacities("same-key", List.of(5L, 6L)))
+                .thenReturn(Mono.just(new CapacityDeletionReply(CapacityDeletionReply.Outcome.COMPLETED, List.of())));
+        when(persistencePort.completeDeletion(1L)).thenReturn(Mono.empty());
+
+        StepVerifier.create(useCase.delete(1L)).expectNextCount(1).verifyComplete();
+        verify(persistencePort, never()).delete(any(), any());
+    }
+
+    @Test
+    void concurrentRequestResumesPendingLeftByTheOtherRequest() {
+        when(persistencePort.findDeletion(1L))
+                .thenReturn(Mono.empty())
+                .thenReturn(Mono.just(new BootcampDeletion(1L, "other-key", List.of(5L), false)));
+        when(persistencePort.delete(eq(1L), anyString())).thenReturn(Mono.empty());
+        when(capacityGateway.deleteCapacities("other-key", List.of(5L)))
+                .thenReturn(Mono.just(CapacityDeletionReply.pending(List.of(5L))));
+
+        StepVerifier.create(useCase.delete(1L))
+                .assertNext(result -> assertThat(result.pending()).isTrue())
+                .verifyComplete();
+    }
+
+    @Test
+    void rejectsMissingBootcamp() {
+        when(persistencePort.findDeletion(1L)).thenReturn(Mono.empty());
+        when(persistencePort.delete(eq(1L), anyString())).thenReturn(Mono.empty());
+
+        expectDeleteError(TechnicalMessage.BOOTCAMP_NOT_FOUND);
+    }
+
+    @Test
+    void marksDeletionInReviewWhenCapacityServiceRejectsIt() {
+        when(persistencePort.findDeletion(1L))
+                .thenReturn(Mono.just(new BootcampDeletion(1L, "key", List.of(5L), false)));
+        when(capacityGateway.deleteCapacities("key", List.of(5L)))
+                .thenReturn(Mono.just(new CapacityDeletionReply(CapacityDeletionReply.Outcome.CONFLICT, List.of())));
+        when(persistencePort.markDeletionInReview(1L)).thenReturn(Mono.empty());
+
+        expectDeleteError(TechnicalMessage.BOOTCAMP_DELETION_IN_REVIEW);
+        verify(persistencePort).markDeletionInReview(1L);
+    }
+
+    @Test
+    void deletionInReviewIsNotRetriedAutomatically() {
+        when(persistencePort.findDeletion(1L))
+                .thenReturn(Mono.just(new BootcampDeletion(1L, "key", List.of(5L), true)));
+
+        expectDeleteError(TechnicalMessage.BOOTCAMP_DELETION_IN_REVIEW);
+        verifyNoInteractions(capacityGateway);
+    }
+
+    private void expectDeleteError(TechnicalMessage expectedMessage) {
+        StepVerifier.create(useCase.delete(1L))
+                .expectErrorSatisfies(error -> assertThat(error)
+                        .isInstanceOfSatisfying(BusinessException.class,
+                                business -> assertThat(business.getTechnicalMessage()).isEqualTo(expectedMessage)))
+                .verify();
     }
 
     private void expectBusinessError(Bootcamp bootcamp, TechnicalMessage expectedMessage) {

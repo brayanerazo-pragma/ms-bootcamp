@@ -1,5 +1,6 @@
 package com.example.resilient_api.infrastructure.entrypoints.config;
 
+import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampDeletionResponse;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampRequest;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampResponse;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampPageResponse;
@@ -39,7 +40,7 @@ public class BootcampOpenApiConfig {
                 .info(new Info()
                         .title("ms-bootcamp API")
                         .version("1.0.0")
-                        .description("API para registrar y listar bootcamps. No implementa autenticación; las rutas validan X-Role como control declarativo de rol."));
+                        .description("API para registrar, listar y eliminar bootcamps. No implementa autenticación; las rutas validan X-Role como control declarativo de rol."));
     }
 
     @Bean
@@ -53,10 +54,59 @@ public class BootcampOpenApiConfig {
             converters.read(BootcampRequest.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(BootcampResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.readAll(BootcampPageResponse.class).forEach(openApi.getComponents()::addSchemas);
+            converters.readAll(BootcampDeletionResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(ErrorResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(ErrorDetail.class).forEach(openApi.getComponents()::addSchemas);
             openApi.path("/bootcamps", new PathItem().post(registerBootcampOperation()).get(listBootcampsOperation()));
+            openApi.path("/bootcamps/{id}", new PathItem().delete(deleteBootcampOperation()));
         };
+    }
+
+    private Operation deleteBootcampOperation() {
+        Map<String, Object> completed = Map.of("bootcampId", 1, "pending", false,
+                "capacidades", List.of(Map.of("id", 2, "status", "ELIMINADA"), Map.of("id", 3, "status", "INEXISTENTE")));
+        Map<String, Object> pending = Map.of("bootcampId", 1, "pending", true,
+                "capacidades", List.of(Map.of("id", 2, "status", "PENDIENTE")));
+        return new Operation()
+                .operationId("deleteBootcamp")
+                .tags(List.of("Bootcamps"))
+                .summary("Eliminar un bootcamp")
+                .description("""
+                        Elimina el bootcamp y sus asociaciones en una transacción local. Después pide a ms-capacidad
+                        eliminar las capacidades exclusivas (las que ningún otro bootcamp usa) con una Idempotency-Key
+                        propia; ms-capacidad elimina a su vez las tecnologías que quedan sin uso. Las capacidades
+                        compartidas se conservan.
+                        No hay atomicidad distribuida: si ms-capacidad no termina, la respuesta es 202 y la parte
+                        pendiente se guarda. Repetir el mismo DELETE retoma el pendiente con la misma clave e IDs
+                        hasta obtener 200. Si ms-capacidad rechaza la operación, el pendiente queda en revisión (409).
+                        Requiere X-Role: ADMIN; esta cabecera no autentica al consumidor.
+                        """)
+                .addParametersItem(new Parameter().name("X-Role").in("header").required(true)
+                        .description("Control declarativo de rol; no autentica al consumidor.")
+                        .schema(new StringSchema()._enum(List.of("ADMIN"))))
+                .addParametersItem(new Parameter().name("id").in("path").required(true)
+                        .description("ID del bootcamp, entero positivo.")
+                        .schema(new IntegerSchema().format("int64").minimum(java.math.BigDecimal.ONE)))
+                .responses(new ApiResponses()
+                        .addApiResponse("200", new ApiResponse()
+                                .description("Bootcamp eliminado y eliminación de capacidades terminada (o sin capacidades exclusivas).")
+                                .content(json(new Schema<>().$ref("#/components/schemas/BootcampDeletionResponse"),
+                                        "Terminada", completed)))
+                        .addApiResponse("202", new ApiResponse()
+                                .description("Bootcamp eliminado; la eliminación de capacidades sigue pendiente. Repetir el DELETE.")
+                                .content(json(new Schema<>().$ref("#/components/schemas/BootcampDeletionResponse"),
+                                        "Pendiente", pending)))
+                        .addApiResponse("400", errorResponse("ID inválido", "Solicitud inválida",
+                                "400-BOOTCAMP-08", "id", "El ID del bootcamp debe ser un entero positivo."))
+                        .addApiResponse("403", errorResponse("Cabecera de rol inválida o ausente", "Acceso denegado",
+                                "403-BOOTCAMP-03", "X-Role", "Se requiere el rol ADMIN para eliminar bootcamps."))
+                        .addApiResponse("404", errorResponse("El bootcamp no existe ni tiene una eliminación pendiente",
+                                "No encontrado", "404-BOOTCAMP-01", "id", "El bootcamp no existe."))
+                        .addApiResponse("409", errorResponse("ms-capacidad rechazó la eliminación; requiere revisión",
+                                "Conflicto", "409-BOOTCAMP-02", "id",
+                                "La eliminación de capacidades fue rechazada y requiere revisión."))
+                        .addApiResponse("500", errorResponse("Error interno", "Error interno",
+                                "500", null, "Something went wrong, please try again")));
     }
 
     private Operation listBootcampsOperation() {
