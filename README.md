@@ -1,5 +1,10 @@
 # Base de datos local de bootcamps
 
+El servidor HTTP escucha en `8083` por defecto y se puede cambiar con
+`SERVER_PORT`. Para conectar con `ms-capacidad` local, configura
+`CAPACITY_SERVICE_BASE_URL=http://localhost:8082`. Los puertos HTTP son
+independientes de los puertos de las bases de datos.
+
 Copia `.env.example` a `.env` si no existe y define `DB_PASSWORD` y
 `MYSQL_ROOT_PASSWORD` locales. Ejecuta `docker compose up -d` desde este
 repositorio y espera a que `docker compose ps` indique un MySQL saludable.
