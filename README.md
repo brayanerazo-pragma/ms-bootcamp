@@ -61,6 +61,14 @@ o no se puede leer su respuesta, se devuelve 503 sin datos parciales.
 La documentacion interactiva esta en `/swagger-ui.html` y OpenAPI en
 `/v3/api-docs`.
 
+## Validacion de capacidades al registrar
+
+`POST /bootcamps` comprueba en ms-capacidad (`POST /capacidades/por-ids`) que todas las capacidades
+indicadas existan antes de guardar el bootcamp. Si alguna no existe responde `404` con codigo
+`404-BOOTCAMP-02` y `param: capacidadIds`; si ms-capacidad no responde, `503` (`503-BOOTCAMP-01`) y
+no se guarda nada. Los IDs repetidos o no positivos y la cantidad (1 a 4) siguen validandose antes
+con `400`. Decision del usuario (2026-12-18); la HU 4 original no lo exige.
+
 ## Horario y consulta por ID
 
 `POST /bootcamps` acepta `horaInicio` y `horaFin` (`HH:mm`, zona `America/Bogota`,
