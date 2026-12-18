@@ -92,7 +92,7 @@ class BootcampUseCaseTest {
     @Test
     void rejectsLaunchDateThatIsNotFuture() {
         Bootcamp bootcamp = new Bootcamp(null, "Bootcamp Java", "Formación intensiva",
-                java.time.LocalDate.of(2026, 12, 16), 30, List.of(1L));
+                java.time.LocalDate.of(2026, 12, 16), 30, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
 
         expectBusinessError(bootcamp, TechnicalMessage.BOOTCAMP_INVALID_LAUNCH_DATE);
     }
@@ -100,7 +100,7 @@ class BootcampUseCaseTest {
     @Test
     void rejectsInvalidDuration() {
         Bootcamp bootcamp = new Bootcamp(null, "Bootcamp Java", "Formación intensiva",
-                java.time.LocalDate.of(2027, 1, 15), 0, List.of(1L));
+                java.time.LocalDate.of(2027, 1, 15), 0, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
 
         expectBusinessError(bootcamp, TechnicalMessage.BOOTCAMP_INVALID_DURATION);
     }
@@ -109,7 +109,7 @@ class BootcampUseCaseTest {
     void trimsNamesAndDescriptionsBeforeCheckingUniquenessAndSaving() {
         stubSuccessfulPersistence();
         Bootcamp bootcamp = new Bootcamp(null, "  Bootcamp Java  ", "  Formación intensiva  ",
-                java.time.LocalDate.of(2027, 1, 15), 30, List.of(1L));
+                java.time.LocalDate.of(2027, 1, 15), 30, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
 
         StepVerifier.create(useCase.register(bootcamp))
                 .assertNext(saved -> {
@@ -130,7 +130,7 @@ class BootcampUseCaseTest {
     @Test
     void rejectsNamesLongerThanFiftyCharacters() {
         Bootcamp bootcamp = new Bootcamp(null, "n".repeat(51), "Descripción",
-                java.time.LocalDate.of(2027, 1, 15), 30, List.of(1L));
+                java.time.LocalDate.of(2027, 1, 15), 30, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
 
         expectBusinessError(bootcamp, TechnicalMessage.BOOTCAMP_INVALID_NAME);
     }
@@ -138,7 +138,7 @@ class BootcampUseCaseTest {
     @Test
     void rejectsDescriptionsLongerThanOneHundredCharacters() {
         Bootcamp bootcamp = new Bootcamp(null, "Bootcamp Java", "d".repeat(101),
-                java.time.LocalDate.of(2027, 1, 15), 30, List.of(1L));
+                java.time.LocalDate.of(2027, 1, 15), 30, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
 
         expectBusinessError(bootcamp, TechnicalMessage.BOOTCAMP_INVALID_DESCRIPTION);
     }
@@ -146,8 +146,8 @@ class BootcampUseCaseTest {
     @Test
     void enrichesPageWithDeduplicatedCapacitiesAndOmitsMissingIds() {
         var query = new BootcampListQuery(0, 10, BootcampListQuery.SortBy.NOMBRE, BootcampListQuery.Direction.ASC);
-        Bootcamp first = new Bootcamp(1L, "A", "A", java.time.LocalDate.of(2027, 1, 15), 1, List.of(1L, 2L));
-        Bootcamp second = new Bootcamp(2L, "B", "B", java.time.LocalDate.of(2027, 1, 15), 1, List.of(1L));
+        Bootcamp first = new Bootcamp(1L, "A", "A", java.time.LocalDate.of(2027, 1, 15), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L, 2L));
+        Bootcamp second = new Bootcamp(2L, "B", "B", java.time.LocalDate.of(2027, 1, 15), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
         var capacity = new Capacity(1L, "Backend", List.of(new Capacity.Technology(9L, "Java")));
         when(persistencePort.findPage(query)).thenReturn(Mono.just(new BootcampPage(List.of(first, second), 2)));
         when(capacityGateway.findByIds(List.of(1L, 2L))).thenReturn(Mono.just(List.of(capacity)));
@@ -279,6 +279,67 @@ class BootcampUseCaseTest {
                 .verify();
     }
 
+    @Test
+    void acceptsExtremeSchedulesWithinTheSameDay() {
+        stubSuccessfulPersistence();
+        Bootcamp bootcamp = new Bootcamp(null, "Bootcamp Java", "Formación intensiva",
+                java.time.LocalDate.of(2027, 1, 15), 1, java.time.LocalTime.MIDNIGHT,
+                java.time.LocalTime.of(23, 59), List.of(1L));
+
+        StepVerifier.create(useCase.register(bootcamp))
+                .assertNext(saved -> {
+                    assertThat(saved.horaInicio()).isEqualTo(java.time.LocalTime.MIDNIGHT);
+                    assertThat(saved.horaFin()).isEqualTo(java.time.LocalTime.of(23, 59));
+                })
+                .verifyComplete();
+    }
+
+    @Test
+    void rejectsMissingStartOrEndTime() {
+        expectBusinessError(withSchedule(null, java.time.LocalTime.of(12, 0)), TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
+        expectBusinessError(withSchedule(java.time.LocalTime.of(8, 0), null), TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
+    }
+
+    @Test
+    void rejectsStartTimeEqualToOrAfterEndTime() {
+        expectBusinessError(withSchedule(java.time.LocalTime.of(12, 0), java.time.LocalTime.of(12, 0)),
+                TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
+        expectBusinessError(withSchedule(java.time.LocalTime.of(13, 0), java.time.LocalTime.of(12, 0)),
+                TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
+        verifyNoInteractions(persistencePort);
+    }
+
+    @Test
+    void calculatesEndDateIncludingBothBoundaryDays() {
+        assertThat(bootcamp(List.of(1L)).fechaFin()).isEqualTo(java.time.LocalDate.of(2027, 2, 13));
+        Bootcamp oneDay = new Bootcamp(null, "A", "A", java.time.LocalDate.of(2027, 1, 15), 1,
+                java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
+        assertThat(oneDay.fechaFin()).isEqualTo(oneDay.fechaLanzamiento());
+    }
+
+    @Test
+    void findsBootcampById() {
+        Bootcamp bootcamp = bootcamp(List.of(1L));
+        when(persistencePort.findById(7L)).thenReturn(Mono.just(bootcamp));
+
+        StepVerifier.create(useCase.findById(7L)).expectNext(bootcamp).verifyComplete();
+    }
+
+    @Test
+    void failsWithNotFoundWhenBootcampDoesNotExist() {
+        when(persistencePort.findById(7L)).thenReturn(Mono.empty());
+
+        StepVerifier.create(useCase.findById(7L))
+                .expectErrorSatisfies(error -> assertThat(((BusinessException) error).getTechnicalMessage())
+                        .isEqualTo(TechnicalMessage.BOOTCAMP_NOT_FOUND))
+                .verify();
+    }
+
+    private Bootcamp withSchedule(java.time.LocalTime start, java.time.LocalTime end) {
+        return new Bootcamp(null, "Bootcamp Java", "Formación intensiva",
+                java.time.LocalDate.of(2027, 1, 15), 30, start, end, List.of(1L));
+    }
+
     private void expectBusinessError(Bootcamp bootcamp, TechnicalMessage expectedMessage) {
         StepVerifier.create(useCase.register(bootcamp))
                 .expectErrorSatisfies(error -> {
@@ -290,7 +351,7 @@ class BootcampUseCaseTest {
 
     private Bootcamp bootcamp(List<Long> capacityIds) {
         return new Bootcamp(null, "Bootcamp Java", "Formación intensiva",
-                java.time.LocalDate.of(2027, 1, 15), 30, capacityIds);
+                java.time.LocalDate.of(2027, 1, 15), 30, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), capacityIds);
     }
 
     private void stubSuccessfulPersistence() {

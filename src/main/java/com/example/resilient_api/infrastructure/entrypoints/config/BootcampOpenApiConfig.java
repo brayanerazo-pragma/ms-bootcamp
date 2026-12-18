@@ -1,6 +1,7 @@
 package com.example.resilient_api.infrastructure.entrypoints.config;
 
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampDeletionResponse;
+import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampDetailResponse;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampRequest;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampResponse;
 import com.example.resilient_api.infrastructure.entrypoints.dto.BootcampPageResponse;
@@ -40,7 +41,7 @@ public class BootcampOpenApiConfig {
                 .info(new Info()
                         .title("ms-bootcamp API")
                         .version("1.0.0")
-                        .description("API para registrar, listar y eliminar bootcamps. No implementa autenticación; las rutas validan X-Role como control declarativo de rol."));
+                        .description("API para registrar, listar, consultar y eliminar bootcamps. No implementa autenticación; las rutas validan X-Role como control declarativo de rol."));
     }
 
     @Bean
@@ -53,13 +54,42 @@ public class BootcampOpenApiConfig {
             ModelConverters converters = ModelConverters.getInstance();
             converters.read(BootcampRequest.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(BootcampResponse.class).forEach(openApi.getComponents()::addSchemas);
+            converters.read(BootcampDetailResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.readAll(BootcampPageResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.readAll(BootcampDeletionResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(ErrorResponse.class).forEach(openApi.getComponents()::addSchemas);
             converters.read(ErrorDetail.class).forEach(openApi.getComponents()::addSchemas);
             openApi.path("/bootcamps", new PathItem().post(registerBootcampOperation()).get(listBootcampsOperation()));
-            openApi.path("/bootcamps/{id}", new PathItem().delete(deleteBootcampOperation()));
+            openApi.path("/bootcamps/{id}", new PathItem().get(getBootcampOperation()).delete(deleteBootcampOperation()));
         };
+    }
+
+    private Operation getBootcampOperation() {
+        return new Operation()
+                .operationId("getBootcampById")
+                .tags(List.of("Bootcamps"))
+                .summary("Consultar un bootcamp por ID")
+                .description("""
+                        Devuelve las fechas y el horario diario del bootcamp para que otros servicios (ms-persona)
+                        validen inscripciones sin solapamientos. fechaFin es derivada: fechaLanzamiento + duracionDias - 1,
+                        ambos días incluidos. Las horas se interpretan en America/Bogota. Consulta entre servicios:
+                        no exige X-Role.
+                        """)
+                .addParametersItem(new Parameter().name("id").in("path").required(true)
+                        .description("ID del bootcamp, entero positivo.")
+                        .schema(new IntegerSchema().format("int64").minimum(java.math.BigDecimal.ONE)))
+                .responses(new ApiResponses()
+                        .addApiResponse("200", new ApiResponse().description("Bootcamp encontrado")
+                                .content(json(new Schema<>().$ref("#/components/schemas/BootcampDetailResponse"),
+                                        "Bootcamp", Map.of("id", 42, "nombre", "Bootcamp Java",
+                                                "fechaLanzamiento", "2027-01-15", "duracionDias", 30,
+                                                "fechaFin", "2027-02-13", "horaInicio", "08:00", "horaFin", "12:00"))))
+                        .addApiResponse("400", errorResponse("ID inválido", "Solicitud inválida",
+                                "400-BOOTCAMP-08", "id", "El ID del bootcamp debe ser un entero positivo."))
+                        .addApiResponse("404", errorResponse("El bootcamp no existe", "No encontrado",
+                                "404-BOOTCAMP-01", "id", "El bootcamp no existe."))
+                        .addApiResponse("500", errorResponse("Error interno", "Error interno",
+                                "500", null, "Something went wrong, please try again")));
     }
 
     private Operation deleteBootcampOperation() {
@@ -141,7 +171,8 @@ public class BootcampOpenApiConfig {
                                         "Página", Map.of(
                                                 "content", List.of(Map.of("id", 1, "nombre", "Java",
                                                         "descripcion", "Formación", "fechaLanzamiento", "2027-01-15",
-                                                        "duracionDias", 30, "capacidades", List.of(Map.of(
+                                                        "duracionDias", 30, "fechaFin", "2027-02-13",
+                                                        "horaInicio", "08:00", "horaFin", "12:00", "capacidades", List.of(Map.of(
                                                                 "id", 2, "nombre", "Backend", "tecnologias",
                                                                 List.of(Map.of("id", 3, "nombre", "Java")))))),
                                                 "totalElements", 1, "totalPages", 1, "page", 0,
@@ -165,6 +196,9 @@ public class BootcampOpenApiConfig {
                         Registra un bootcamp y devuelve el recurso creado.
                         El nombre y la descripción se recortan; el nombre es único sin distinguir mayúsculas/minúsculas.
                         La fecha de lanzamiento debe ser posterior a la fecha actual.
+                        horaInicio y horaFin son obligatorias (HH:mm, zona America/Bogota, sin conversión) y
+                        horaInicio debe ser anterior a horaFin. fechaFin no se envía: se calcula como
+                        fechaLanzamiento + duracionDias - 1 (ambos días incluidos).
                         Se aceptan entre 1 y 4 IDs de capacidades positivos y no repetidos; actualmente se guardan
                         como referencias y no se consulta su existencia en ms-capacidad.
                         Requiere la cabecera X-Role con valor ADMIN. Esta comprobación de rol no autentica al emisor
@@ -186,6 +220,8 @@ public class BootcampOpenApiConfig {
                                         "descripcion", "Formación intensiva",
                                         "fechaLanzamiento", "2027-01-15",
                                         "duracionDias", 30,
+                                        "horaInicio", "08:00",
+                                        "horaFin", "12:00",
                                         "capacidadIds", List.of(1, 2)))))
                 .responses(new ApiResponses()
                         .addApiResponse("201", new ApiResponse()
@@ -198,9 +234,12 @@ public class BootcampOpenApiConfig {
                                                 "descripcion", "Formación intensiva",
                                                 "fechaLanzamiento", "2027-01-15",
                                                 "duracionDias", 30,
+                                                "fechaFin", "2027-02-13",
+                                                "horaInicio", "08:00",
+                                                "horaFin", "12:00",
                                                 "capacidadIds", List.of(1, 2)))))
                         .addApiResponse("400", errorResponse(
-                                "Solicitud inválida: datos requeridos, formato, fecha, duración o IDs de capacidades no válidos",
+                                "Solicitud inválida: datos requeridos, formato, fecha, duración, horario o IDs de capacidades no válidos",
                                 "Solicitud inválida",
                                 "400-BOOTCAMP-05",
                                 "capacidadIds",

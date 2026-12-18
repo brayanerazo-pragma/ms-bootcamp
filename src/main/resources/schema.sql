@@ -4,9 +4,12 @@ CREATE TABLE IF NOT EXISTS bootcamps (
     descripcion VARCHAR(100) NOT NULL,
     fecha_lanzamiento DATE NOT NULL,
     duracion_dias INTEGER NOT NULL,
+    hora_inicio TIME NOT NULL,
+    hora_fin TIME NOT NULL,
     PRIMARY KEY (id),
     CONSTRAINT uq_bootcamps_nombre UNIQUE (nombre),
-    CONSTRAINT chk_bootcamps_duracion CHECK (duracion_dias > 0)
+    CONSTRAINT chk_bootcamps_duracion CHECK (duracion_dias > 0),
+    CONSTRAINT chk_bootcamps_horario CHECK (hora_inicio < hora_fin)
 );
 
 CREATE TABLE IF NOT EXISTS bootcamp_capacidades (

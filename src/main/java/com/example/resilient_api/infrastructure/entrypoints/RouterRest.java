@@ -17,6 +17,7 @@ public class RouterRest {
     public RouterFunction<ServerResponse> routerFunction(BootcampHandler bootcampHandler) {
         return route(POST("/bootcamps"), bootcampHandler::register)
                 .andRoute(GET("/bootcamps"), bootcampHandler::list)
+                .andRoute(GET("/bootcamps/{id}"), bootcampHandler::findById)
                 .andRoute(DELETE("/bootcamps/{id}"), bootcampHandler::delete);
     }
 }

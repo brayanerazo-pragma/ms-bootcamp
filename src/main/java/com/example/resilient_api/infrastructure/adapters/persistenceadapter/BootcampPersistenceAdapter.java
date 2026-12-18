@@ -17,6 +17,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.Collectors;
@@ -47,11 +48,21 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
 
     @Override
     @Transactional(readOnly = true)
+    public Mono<Bootcamp> findById(Long bootcampId) {
+        return bootcampRepository.findById(bootcampId)
+                .flatMap(entity -> capacityRepository.findByBootcampIdOrderByCapacidadId(bootcampId)
+                        .map(BootcampCapacityEntity::getCapacidadId)
+                        .collectList()
+                        .map(ids -> mapper.toModel(entity, ids)));
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public Mono<BootcampPage> findPage(BootcampListQuery query) {
         String orderColumn = query.sortBy() == BootcampListQuery.SortBy.NOMBRE
                 ? "b.nombre" : "capacity_count";
         String sql = """
-                SELECT b.id, b.nombre, b.descripcion, b.fecha_lanzamiento, b.duracion_dias,
+                SELECT b.id, b.nombre, b.descripcion, b.fecha_lanzamiento, b.duracion_dias, b.hora_inicio, b.hora_fin,
                        (SELECT COUNT(*) FROM bootcamp_capacidades c WHERE c.bootcamp_id = b.id) AS capacity_count
                 FROM bootcamps b
                 ORDER BY %s %s, b.id ASC
@@ -63,7 +74,8 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
                 .map((row, metadata) -> new Bootcamp(
                         row.get("id", Long.class), row.get("nombre", String.class),
                         row.get("descripcion", String.class), row.get("fecha_lanzamiento", LocalDate.class),
-                        row.get("duracion_dias", Integer.class), List.of()))
+                        row.get("duracion_dias", Integer.class), row.get("hora_inicio", LocalTime.class),
+                        row.get("hora_fin", LocalTime.class), List.of()))
                 .all()
                 .collectList()
                 .flatMap(bootcamps -> attachCapacities(bootcamps)
@@ -87,7 +99,7 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
                 .all().collectMultimap(CapacityLink::bootcampId, CapacityLink::capacityId)
                 .map(links -> bootcamps.stream().map(bootcamp -> new Bootcamp(
                         bootcamp.id(), bootcamp.nombre(), bootcamp.descripcion(),
-                        bootcamp.fechaLanzamiento(), bootcamp.duracionDias(),
+                        bootcamp.fechaLanzamiento(), bootcamp.duracionDias(), bootcamp.horaInicio(), bootcamp.horaFin(),
                         List.copyOf(links.getOrDefault(bootcamp.id(), List.of())))).toList());
     }
 

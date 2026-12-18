@@ -5,6 +5,7 @@ import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.List;
 
 @Schema(description = "Datos requeridos para registrar un bootcamp")
@@ -32,6 +33,20 @@ public record BootcampRequest(
                 requiredMode = Schema.RequiredMode.REQUIRED,
                 minimum = "1")
         Integer duracionDias,
+        @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "HH:mm")
+        @Schema(description = "Hora diaria de inicio HH:mm (zona America/Bogota); debe ser anterior a horaFin",
+                example = "08:00",
+                requiredMode = Schema.RequiredMode.REQUIRED,
+                type = "string",
+                pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")
+        LocalTime horaInicio,
+        @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "HH:mm")
+        @Schema(description = "Hora diaria de fin HH:mm (zona America/Bogota); posterior a horaInicio",
+                example = "12:00",
+                requiredMode = Schema.RequiredMode.REQUIRED,
+                type = "string",
+                pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")
+        LocalTime horaFin,
         @ArraySchema(
                 arraySchema = @Schema(
                         description = "Entre 1 y 4 IDs numéricos positivos y no repetidos. La existencia se valida en una HU posterior.",

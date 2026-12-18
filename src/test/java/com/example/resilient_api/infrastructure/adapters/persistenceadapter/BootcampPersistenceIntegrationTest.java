@@ -105,12 +105,33 @@ class BootcampPersistenceIntegrationTest {
     }
 
     @Test
+    void savesAndFindsBootcampByIdWithScheduleAndCapacities() {
+        Bootcamp saved = adapter.save(new Bootcamp(null, "Horario HU4A", "Horario", LocalDate.of(2028, 3, 1), 10,
+                java.time.LocalTime.of(0, 0), java.time.LocalTime.of(23, 59), List.of(950L, 951L))).block();
+
+        StepVerifier.create(adapter.findById(saved.id()))
+                .assertNext(found -> {
+                    assertThat(found.nombre()).isEqualTo("Horario HU4A");
+                    assertThat(found.horaInicio()).isEqualTo(java.time.LocalTime.of(0, 0));
+                    assertThat(found.horaFin()).isEqualTo(java.time.LocalTime.of(23, 59));
+                    assertThat(found.fechaFin()).isEqualTo(LocalDate.of(2028, 3, 10));
+                    assertThat(found.capacidadIds()).containsExactly(950L, 951L);
+                })
+                .verifyComplete();
+        StepVerifier.create(adapter.findById(Long.MAX_VALUE)).verifyComplete();
+
+        // Limpia el registro para no alterar las pruebas que cuentan filas.
+        adapter.delete(saved.id(), UUID.randomUUID().toString()).block();
+        adapter.completeDeletion(saved.id()).block();
+    }
+
+    @Test
     void sortsBothDirectionsWithStableTiesAndPagesInMysql() {
         var records = List.of(
-                new Bootcamp(null, "Delta", "D", LocalDate.of(2028, 1, 1), 1, List.of(1L, 2L)),
-                new Bootcamp(null, "Alpha", "A", LocalDate.of(2028, 1, 1), 1, List.of(3L)),
-                new Bootcamp(null, "Bravo", "B", LocalDate.of(2028, 1, 1), 1, List.of(4L, 5L)),
-                new Bootcamp(null, "Charlie", "C", LocalDate.of(2028, 1, 1), 1, List.of(6L, 7L, 8L)));
+                new Bootcamp(null, "Delta", "D", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L, 2L)),
+                new Bootcamp(null, "Alpha", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(3L)),
+                new Bootcamp(null, "Bravo", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(4L, 5L)),
+                new Bootcamp(null, "Charlie", "C", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(6L, 7L, 8L)));
         StepVerifier.create(Flux.fromIterable(records).concatMap(adapter::save).count())
                 .expectNext(4L).verifyComplete();
 
@@ -123,7 +144,7 @@ class BootcampPersistenceIntegrationTest {
         assertNames(new BootcampListQuery(0, 100, NOMBRE, ASC), "Alpha", "Bravo", "Charlie", "Delta");
 
         var extra = IntStream.rangeClosed(1, 101).mapToObj(index -> new Bootcamp(
-                null, "Extra " + index, "Extra", LocalDate.of(2028, 1, 1), 1, List.of(1L))).toList();
+                null, "Extra " + index, "Extra", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L))).toList();
         StepVerifier.create(Flux.fromIterable(extra).concatMap(adapter::save).count())
                 .expectNext(101L).verifyComplete();
         StepVerifier.create(adapter.findPage(new BootcampListQuery(0, 100, NOMBRE, ASC)))
@@ -139,6 +160,9 @@ class BootcampPersistenceIntegrationTest {
                 .exchange().expectStatus().isOk().expectBody()
                 .jsonPath("$.totalElements").isEqualTo(105)
                 .jsonPath("$.content[0].nombre").isEqualTo("Alpha")
+                .jsonPath("$.content[0].fechaFin").isEqualTo("2028-01-01")
+                .jsonPath("$.content[0].horaInicio").isEqualTo("08:00")
+                .jsonPath("$.content[0].horaFin").isEqualTo("12:00")
                 .jsonPath("$.content[0].capacidades[0].nombre").isEqualTo("Backend")
                 .jsonPath("$.content[0].capacidades[0].tecnologias[0].nombre").isEqualTo("Java");
         assertThat(REQUEST_BODY.get()).isEqualTo("{\"ids\":[3]}");
@@ -146,11 +170,11 @@ class BootcampPersistenceIntegrationTest {
 
     @Test
     void deletesOnlyExclusiveCapacitiesAndKeepsPendingStateInMysql() {
-        Long first = adapter.save(new Bootcamp(null, "Eliminar A", "A", LocalDate.of(2028, 1, 1), 1,
+        Long first = adapter.save(new Bootcamp(null, "Eliminar A", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(901L, 902L))).block().id();
-        Long second = adapter.save(new Bootcamp(null, "Eliminar B", "B", LocalDate.of(2028, 1, 1), 1,
+        Long second = adapter.save(new Bootcamp(null, "Eliminar B", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(902L))).block().id();
-        Long third = adapter.save(new Bootcamp(null, "Eliminar C", "C", LocalDate.of(2028, 1, 1), 1,
+        Long third = adapter.save(new Bootcamp(null, "Eliminar C", "C", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(903L))).block().id();
 
         webClient.delete().uri("/bootcamps/" + first).header("X-Role", "ADMIN")
@@ -176,7 +200,7 @@ class BootcampPersistenceIntegrationTest {
     void retriesPendingDeletionWithSameKeyAfterDownstreamFailure() {
         RETRY_ATTEMPTS.set(0);
         RETRY_KEYS.clear();
-        Long id = adapter.save(new Bootcamp(null, "Retry HU006", "Retry", LocalDate.of(2028, 1, 1), 1,
+        Long id = adapter.save(new Bootcamp(null, "Retry HU006", "Retry", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(904L))).block().id();
 
         webClient.delete().uri("/bootcamps/" + id).header("X-Role", "ADMIN")
@@ -198,9 +222,9 @@ class BootcampPersistenceIntegrationTest {
     @Test
     void rollsBackBootcampDeletionIfPendingRecordCannotBeStored() {
         String key = UUID.randomUUID().toString();
-        Long first = adapter.save(new Bootcamp(null, "Rollback A", "A", LocalDate.of(2028, 1, 1), 1,
+        Long first = adapter.save(new Bootcamp(null, "Rollback A", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(905L))).block().id();
-        Long second = adapter.save(new Bootcamp(null, "Rollback B", "B", LocalDate.of(2028, 1, 1), 1,
+        Long second = adapter.save(new Bootcamp(null, "Rollback B", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(906L))).block().id();
 
         StepVerifier.create(adapter.delete(first, key)).expectNextCount(1).verifyComplete();
@@ -219,9 +243,9 @@ class BootcampPersistenceIntegrationTest {
         for (int attempt = 0; attempt < 10; attempt++) {
             long capacityId = 10000L + attempt;
             Long first = adapter.save(new Bootcamp(null, "Concurrent A " + attempt, "A",
-                    LocalDate.of(2028, 1, 1), 1, List.of(capacityId))).block().id();
+                    LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(capacityId))).block().id();
             Long second = adapter.save(new Bootcamp(null, "Concurrent B " + attempt, "B",
-                    LocalDate.of(2028, 1, 1), 1, List.of(capacityId))).block().id();
+                    LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(capacityId))).block().id();
             StepVerifier.create(Mono.zip(adapter.delete(first, UUID.randomUUID().toString()),
                             adapter.delete(second, UUID.randomUUID().toString())))
                     .assertNext(pair -> assertThat(List.of(pair.getT1(), pair.getT2()).stream()

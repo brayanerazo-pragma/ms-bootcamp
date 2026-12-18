@@ -11,6 +11,8 @@ public interface BootcampPersistencePort {
 
     Mono<Bootcamp> save(Bootcamp bootcamp);
 
+    Mono<Bootcamp> findById(Long bootcampId);
+
     Mono<BootcampPage> findPage(BootcampListQuery query);
 
     /**
