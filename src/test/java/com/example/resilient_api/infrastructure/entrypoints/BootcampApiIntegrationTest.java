@@ -66,6 +66,8 @@ class BootcampApiIntegrationTest {
                           "descripcion": "Formación intensiva",
                           "fechaLanzamiento": "2027-01-15",
                           "duracionDias": 30,
+                          "horaInicio": "08:00",
+                          "horaFin": "12:00",
                           "capacidadIds": [1]
                         }
                         """)
@@ -92,6 +94,8 @@ class BootcampApiIntegrationTest {
                           "descripcion": "Formación intensiva",
                           "fechaLanzamiento": "2027-01-15",
                           "duracionDias": 30,
+                          "horaInicio": "08:00",
+                          "horaFin": "12:00",
                           "capacidadIds": [1]
                         }
                         """)
@@ -116,6 +120,8 @@ class BootcampApiIntegrationTest {
                           "descripcion": "Formación intensiva",
                           "fechaLanzamiento": "2027-01-15",
                           "duracionDias": 30,
+                          "horaInicio": "08:00",
+                          "horaFin": "12:00",
                           "capacidadIds": [1]
                         }
                         """)
@@ -146,6 +152,8 @@ class BootcampApiIntegrationTest {
                   "descripcion": "Formación intensiva",
                   "fechaLanzamiento": "2027-01-15",
                   "duracionDias": 30,
+                  "horaInicio": "08:00",
+                  "horaFin": "12:00",
                   "capacidadIds": [1]
                 }
                 """;
@@ -354,8 +362,135 @@ class BootcampApiIntegrationTest {
                 .jsonPath("$.components.schemas.BootcampDeletionResponse").exists();
     }
 
+    @Test
+    void registrationResponseIncludesScheduleAndDerivedEndDate() {
+        when(bootcampUseCase.register(any())).thenReturn(Mono.just(bootcamp()));
+
+        webTestClient.post()
+                .uri("/bootcamps")
+                .header("X-Role", "ADMIN")
+                .header("Content-Type", "application/json")
+                .bodyValue(validBody("\"horaInicio\": \"08:00\", \"horaFin\": \"12:00\""))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody()
+                .jsonPath("$.horaInicio").isEqualTo("08:00")
+                .jsonPath("$.horaFin").isEqualTo("12:00")
+                .jsonPath("$.fechaFin").isEqualTo("2027-02-13");
+    }
+
+    @Test
+    void rejectsScheduleTimesWithInvalidFormat() {
+        for (String schedule : List.of(
+                "\"horaInicio\": \"8:00\", \"horaFin\": \"12:00\"",
+                "\"horaInicio\": \"08:00:00\", \"horaFin\": \"12:00\"",
+                "\"horaInicio\": \"25:00\", \"horaFin\": \"12:00\"",
+                "\"horaInicio\": \"08:00\", \"horaFin\": \"mediodia\"")) {
+            webTestClient.post()
+                    .uri("/bootcamps")
+                    .header("X-Role", "ADMIN")
+                    .header("Content-Type", "application/json")
+                    .bodyValue(validBody(schedule))
+                    .exchange()
+                    .expectStatus().isBadRequest();
+        }
+        verify(bootcampUseCase, never()).register(any());
+    }
+
+    @Test
+    void returnsBadRequestWhenScheduleIsInvalid() {
+        when(bootcampUseCase.register(any()))
+                .thenReturn(Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE)));
+
+        webTestClient.post()
+                .uri("/bootcamps")
+                .header("X-Role", "ADMIN")
+                .header("Content-Type", "application/json")
+                .bodyValue(validBody("\"horaInicio\": \"12:00\", \"horaFin\": \"08:00\""))
+                .exchange()
+                .expectStatus().isBadRequest()
+                .expectBody()
+                .jsonPath("$.errors[0].code").isEqualTo("400-BOOTCAMP-09")
+                .jsonPath("$.errors[0].param").isEqualTo("horaInicio");
+    }
+
+    @Test
+    void getsBootcampByIdWithoutRoleHeader() {
+        when(bootcampUseCase.findById(42L)).thenReturn(Mono.just(bootcamp()));
+
+        webTestClient.get()
+                .uri("/bootcamps/42")
+                .exchange()
+                .expectStatus().isOk()
+                .expectHeader().contentTypeCompatibleWith(MediaType.APPLICATION_JSON)
+                .expectBody()
+                .jsonPath("$.id").isEqualTo(42)
+                .jsonPath("$.nombre").isEqualTo("Bootcamp Java")
+                .jsonPath("$.fechaLanzamiento").isEqualTo("2027-01-15")
+                .jsonPath("$.duracionDias").isEqualTo(30)
+                .jsonPath("$.fechaFin").isEqualTo("2027-02-13")
+                .jsonPath("$.horaInicio").isEqualTo("08:00")
+                .jsonPath("$.horaFin").isEqualTo("12:00")
+                .jsonPath("$.capacidadIds").doesNotExist();
+    }
+
+    @Test
+    void getByIdReturnsNotFoundWhenBootcampDoesNotExist() {
+        when(bootcampUseCase.findById(99L))
+                .thenReturn(Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_NOT_FOUND)));
+
+        webTestClient.get().uri("/bootcamps/99").exchange()
+                .expectStatus().isNotFound()
+                .expectBody().jsonPath("$.errors[0].code").isEqualTo("404-BOOTCAMP-01");
+    }
+
+    @Test
+    void getByIdReturnsBadRequestForInvalidIdentifiers() {
+        for (String id : List.of("abc", "0", "-5")) {
+            webTestClient.get().uri("/bootcamps/" + id).exchange()
+                    .expectStatus().isBadRequest()
+                    .expectBody().jsonPath("$.errors[0].code").isEqualTo("400-BOOTCAMP-08");
+        }
+        verify(bootcampUseCase, never()).findById(any());
+    }
+
+    @Test
+    void getByIdHidesInternalErrorDetails() {
+        when(bootcampUseCase.findById(42L)).thenReturn(Mono.error(new IllegalStateException("db password leaked")));
+
+        webTestClient.get().uri("/bootcamps/42").exchange()
+                .expectStatus().is5xxServerError()
+                .expectBody().jsonPath("$.errors[0].message").isEqualTo("Something went wrong, please try again");
+    }
+
+    @Test
+    void documentsGetByIdAndScheduleFields() {
+        webTestClient.get().uri("/v3/api-docs").exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.paths['/bootcamps/{id}'].get.operationId").isEqualTo("getBootcampById")
+                .jsonPath("$.paths['/bootcamps/{id}'].get.responses['200']").exists()
+                .jsonPath("$.paths['/bootcamps/{id}'].get.responses['400']").exists()
+                .jsonPath("$.paths['/bootcamps/{id}'].get.responses['404']").exists()
+                .jsonPath("$.components.schemas.BootcampDetailResponse.properties.fechaFin").exists()
+                .jsonPath("$.components.schemas.BootcampRequest.properties.horaInicio").exists()
+                .jsonPath("$.components.schemas.BootcampRequest.properties.horaFin").exists()
+                .jsonPath("$.components.schemas.BootcampResponse.properties.horaInicio").exists();
+    }
+
+    private static String validBody(String schedule) {
+        return """
+                {
+                  "nombre": "Bootcamp Java",
+                  "descripcion": "Formación intensiva",
+                  "fechaLanzamiento": "2027-01-15",
+                  "duracionDias": 30,
+                  %s,
+                  "capacidadIds": [1]
+                }
+                """.formatted(schedule);
+    }
+
     private Bootcamp bootcamp() {
         return new Bootcamp(42L, "Bootcamp Java", "Formación intensiva",
-                LocalDate.of(2027, 1, 15), 30, List.of(1L));
+                LocalDate.of(2027, 1, 15), 30, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L));
     }
 }

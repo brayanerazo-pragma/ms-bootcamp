@@ -41,6 +41,11 @@ public class BootcampUseCase {
         });
     }
 
+    public Mono<Bootcamp> findById(Long bootcampId) {
+        return persistencePort.findById(bootcampId)
+                .switchIfEmpty(Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_NOT_FOUND)));
+    }
+
     public Mono<BootcampDetailsPage> list(BootcampListQuery query) {
         return persistencePort.findPage(query).flatMap(page -> {
             List<Long> ids = page.content().stream().flatMap(item -> item.capacidadIds().stream())

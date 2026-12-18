@@ -61,6 +61,22 @@ o no se puede leer su respuesta, se devuelve 503 sin datos parciales.
 La documentacion interactiva esta en `/swagger-ui.html` y OpenAPI en
 `/v3/api-docs`.
 
+## Horario y consulta por ID
+
+`POST /bootcamps` exige `horaInicio` y `horaFin` (`HH:mm`, zona `America/Bogota`,
+sin conversion) con `horaInicio < horaFin`; si faltan, tienen otro formato o
+no cumplen el orden responde 400. `fechaFin` no se envia: se calcula como
+`fechaLanzamiento + duracionDias - 1` (ambos dias incluidos) y no se guarda.
+
+`GET /bootcamps/{id}` devuelve `id`, `nombre`, `fechaLanzamiento`,
+`duracionDias`, `fechaFin`, `horaInicio` y `horaFin`. No exige `X-Role` (consulta
+entre servicios, la usara ms-persona). 404 si no existe, 400 si el ID no es un
+entero positivo. El registro y el listado tambien incluyen `fechaFin` y las horas.
+
+`schema.sql` agrega `hora_inicio` y `hora_fin` (`TIME NOT NULL`) solo al crear la
+tabla. Una base local creada antes de esta HU necesita recrear la tabla
+`bootcamps`; no se hace ninguna migracion ni se borran datos automaticamente.
+
 ## Eliminar bootcamps
 
 `DELETE /bootcamps/{id}` requiere una unica cabecera `X-Role: ADMIN` (403 si

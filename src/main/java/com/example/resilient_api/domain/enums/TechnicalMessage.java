@@ -21,6 +21,7 @@ public enum TechnicalMessage {
     BOOTCAMP_INVALID_DURATION("400-BOOTCAMP-04", "La duración debe ser un entero positivo expresado en días.", "duracionDias"),
     BOOTCAMP_INVALID_CAPACITY_COUNT("400-BOOTCAMP-05", "El bootcamp debe asociar entre 1 y 4 capacidades.", "capacidadIds"),
     BOOTCAMP_INVALID_CAPACITY_IDS("400-BOOTCAMP-06", "Los IDs de capacidades deben ser positivos y no repetirse.", "capacidadIds"),
+    BOOTCAMP_INVALID_SCHEDULE("400-BOOTCAMP-09", "horaInicio y horaFin son obligatorias, usan el formato HH:mm y horaInicio debe ser anterior a horaFin.", "horaInicio"),
     BOOTCAMP_NAME_ALREADY_EXISTS("409-BOOTCAMP-01", "Ya existe un bootcamp con ese nombre.", "nombre"),
     BOOTCAMP_ROLE_REQUIRED("403-BOOTCAMP-01", "Se requiere el rol ADMIN para registrar bootcamps.", "X-Role"),
     BOOTCAMP_LIST_ROLE_REQUIRED("403-BOOTCAMP-02", "Se requiere el rol ADMIN para listar bootcamps.", "X-Role"),

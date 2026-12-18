@@ -4,6 +4,7 @@ import com.example.resilient_api.domain.enums.TechnicalMessage;
 import com.example.resilient_api.domain.exceptions.BusinessException;
 
 import java.time.LocalDate;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -16,12 +17,19 @@ public record Bootcamp(
         String descripcion,
         LocalDate fechaLanzamiento,
         Integer duracionDias,
+        LocalTime horaInicio,
+        LocalTime horaFin,
         List<Long> capacidadIds) {
 
     public Bootcamp {
         capacidadIds = capacidadIds == null
                 ? null
                 : Collections.unmodifiableList(new ArrayList<>(capacidadIds));
+    }
+
+    /** Ultimo dia del bootcamp, incluido: fechaLanzamiento + duracionDias - 1. */
+    public LocalDate fechaFin() {
+        return fechaLanzamiento.plusDays(duracionDias - 1L);
     }
 
     public static Bootcamp validateForRegistration(Bootcamp bootcamp, LocalDate today) {
@@ -45,6 +53,10 @@ public record Bootcamp(
         if (bootcamp.duracionDias == null || bootcamp.duracionDias <= 0) {
             throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_DURATION);
         }
+        if (bootcamp.horaInicio == null || bootcamp.horaFin == null
+                || !bootcamp.horaInicio.isBefore(bootcamp.horaFin)) {
+            throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
+        }
         List<Long> capacidadIds = bootcamp.capacidadIds;
         if (capacidadIds == null || capacidadIds.isEmpty() || capacidadIds.size() > 4) {
             throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_CAPACITY_COUNT);
@@ -58,7 +70,8 @@ public record Bootcamp(
         }
 
         return new Bootcamp(bootcamp.id, normalizedName, normalizedDescription,
-                bootcamp.fechaLanzamiento, bootcamp.duracionDias, capacidadIds);
+                bootcamp.fechaLanzamiento, bootcamp.duracionDias, bootcamp.horaInicio, bootcamp.horaFin,
+                capacidadIds);
     }
 
     private static int codePointLength(String value) {

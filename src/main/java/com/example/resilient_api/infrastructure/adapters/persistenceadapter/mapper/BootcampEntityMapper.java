@@ -18,6 +18,8 @@ public interface BootcampEntityMapper {
     @Mapping(source = "entity.descripcion", target = "descripcion")
     @Mapping(source = "entity.fechaLanzamiento", target = "fechaLanzamiento")
     @Mapping(source = "entity.duracionDias", target = "duracionDias")
+    @Mapping(source = "entity.horaInicio", target = "horaInicio")
+    @Mapping(source = "entity.horaFin", target = "horaFin")
     @Mapping(source = "capacidadIds", target = "capacidadIds")
     Bootcamp toModel(BootcampEntity entity, List<Long> capacidadIds);
 }

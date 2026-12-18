@@ -39,6 +39,13 @@ public class BootcampHandler {
                 .flatMap(response -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(response));
     }
 
+    public Mono<ServerResponse> findById(ServerRequest request) {
+        return Mono.fromCallable(() -> parseId(request.pathVariable("id")))
+                .flatMap(bootcampUseCase::findById)
+                .map(mapper::toDetailResponse)
+                .flatMap(response -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).bodyValue(response));
+    }
+
     public Mono<ServerResponse> delete(ServerRequest request) {
         return Mono.fromCallable(() -> parseId(request.pathVariable("id")))
                 .flatMap(bootcampUseCase::delete)
