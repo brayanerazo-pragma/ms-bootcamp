@@ -10,6 +10,7 @@ import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.Capacity;
 import com.example.resilient_api.domain.spi.BootcampPersistencePort;
 import com.example.resilient_api.domain.spi.CapacityGateway;
+import com.example.resilient_api.domain.spi.ReportGateway;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
@@ -24,11 +25,14 @@ public class BootcampUseCase {
     private final BootcampPersistencePort persistencePort;
     private final Clock clock;
     private final CapacityGateway capacityGateway;
+    private final ReportGateway reportGateway;
 
-    public BootcampUseCase(BootcampPersistencePort persistencePort, Clock clock, CapacityGateway capacityGateway) {
+    public BootcampUseCase(BootcampPersistencePort persistencePort, Clock clock, CapacityGateway capacityGateway,
+                           ReportGateway reportGateway) {
         this.persistencePort = persistencePort;
         this.clock = clock;
         this.capacityGateway = capacityGateway;
+        this.reportGateway = reportGateway;
     }
 
     public Mono<Bootcamp> register(Bootcamp bootcamp) {
@@ -37,8 +41,15 @@ public class BootcampUseCase {
             return persistencePort.existsByNombreIgnoreCase(validated.nombre())
                     .flatMap(exists -> Boolean.TRUE.equals(exists)
                             ? Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_NAME_ALREADY_EXISTS))
-                            : persistencePort.save(validated));
+                            : persistencePort.save(validated).flatMap(this::notifyReport));
         });
+    }
+
+    /** El aviso a ms-reporte es de mejor esfuerzo: nunca cambia el resultado del registro. */
+    private Mono<Bootcamp> notifyReport(Bootcamp saved) {
+        return reportGateway.notifyBootcampRegistered(saved)
+                .onErrorResume(error -> Mono.empty())
+                .thenReturn(saved);
     }
 
     public Mono<Bootcamp> findById(Long bootcampId) {
