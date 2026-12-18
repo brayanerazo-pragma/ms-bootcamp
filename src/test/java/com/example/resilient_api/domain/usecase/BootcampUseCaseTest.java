@@ -300,6 +300,18 @@ class BootcampUseCaseTest {
     }
 
     @Test
+    void assignsFullDayScheduleWhenNoTimesAreProvided() {
+        stubSuccessfulPersistence();
+
+        StepVerifier.create(useCase.register(withSchedule(null, null)))
+                .assertNext(saved -> {
+                    assertThat(saved.horaInicio()).isEqualTo(Bootcamp.HORA_INICIO_POR_DEFECTO);
+                    assertThat(saved.horaFin()).isEqualTo(Bootcamp.HORA_FIN_POR_DEFECTO);
+                })
+                .verifyComplete();
+    }
+
+    @Test
     void rejectsMissingStartOrEndTime() {
         expectBusinessError(withSchedule(null, java.time.LocalTime.of(12, 0)), TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
         expectBusinessError(withSchedule(java.time.LocalTime.of(8, 0), null), TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
