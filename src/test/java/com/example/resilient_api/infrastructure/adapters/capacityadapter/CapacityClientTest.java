@@ -119,7 +119,7 @@ class CapacityClientTest {
                     .then(Mono.defer(mockRequest::getBodyAsString))
                     .doOnNext(bodies::add)
                     .thenReturn(json(HttpStatus.OK, """
-                            {"operationId":"op","pending":false,"results":[
+                            {"operationId":"key-1","pending":false,"results":[
                               {"id":5,"status":"ELIMINADA"},{"id":6,"status":"INEXISTENTE"}]}
                             """));
         });
@@ -134,7 +134,7 @@ class CapacityClientTest {
     @Test
     void mapsAcceptedDeletionAsPending() {
         var builder = WebClient.builder().exchangeFunction(request -> Mono.just(json(HttpStatus.ACCEPTED, """
-                {"operationId":"op","pending":true,"results":[{"id":5,"status":"PENDIENTE"}]}
+                {"operationId":"key","pending":true,"results":[{"id":5,"status":"PENDIENTE"}]}
                 """)));
         StepVerifier.create(client(builder, Duration.ofSeconds(1)).deleteCapacities("key", List.of(5L)))
                 .expectNext(CapacityDeletionReply.pending(List.of(5L)))
@@ -148,10 +148,49 @@ class CapacityClientTest {
             calls.incrementAndGet();
             return Mono.just(json(HttpStatus.CONFLICT, "{}"));
         });
-        StepVerifier.create(client(builder, Duration.ofSeconds(1)).deleteCapacities("key", List.of(5L)))
+        StepVerifier.create(client(builder, Duration.ofSeconds(10)).deleteCapacities("key", List.of(5L)))
                 .expectNext(new CapacityDeletionReply(CapacityDeletionReply.Outcome.CONFLICT, List.of()))
                 .verifyComplete();
         assertThat(calls).hasValue(1);
+    }
+
+    @Test
+    void keepsDeletionPendingWhenResponseDoesNotConfirmTheRequestedOperation() {
+        List<String> invalidResponses = List.of(
+                "{\"operationId\":\"other\",\"pending\":false,\"results\":[{\"id\":5,\"status\":\"ELIMINADA\"}]}",
+                "{\"operationId\":\"key\",\"results\":[{\"id\":5,\"status\":\"ELIMINADA\"}]}",
+                "{\"operationId\":\"key\",\"pending\":true,\"results\":[{\"id\":5,\"status\":\"ELIMINADA\"}]}",
+                "{\"operationId\":\"key\",\"pending\":false,\"results\":[]}",
+                "{\"operationId\":\"key\",\"pending\":false,\"results\":[{\"id\":6,\"status\":\"ELIMINADA\"}]}",
+                "{\"operationId\":\"key\",\"pending\":false,\"results\":[{\"id\":5,\"status\":\"PENDIENTE\"}]}",
+                "{\"operationId\":\"key\",\"pending\":false,\"results\":[{\"id\":5,\"status\":null}]}"
+        );
+        for (String body : invalidResponses) {
+            var builder = WebClient.builder().exchangeFunction(request -> Mono.just(json(HttpStatus.OK, body)));
+            StepVerifier.create(client(builder, Duration.ofSeconds(1)).deleteCapacities("key", List.of(5L)))
+                    .expectNext(CapacityDeletionReply.pending(List.of(5L)))
+                    .verifyComplete();
+        }
+    }
+
+    @Test
+    void acceptsPartialProgressAndRejectsMismatchedPendingResponse() {
+        var partial = WebClient.builder().exchangeFunction(request -> Mono.just(json(HttpStatus.ACCEPTED, """
+                {"operationId":"key","pending":true,"results":[
+                {"id":5,"status":"PENDIENTE"},{"id":6,"status":"INEXISTENTE"}]}
+                """)));
+        StepVerifier.create(client(partial, Duration.ofSeconds(10)).deleteCapacities("key", List.of(5L, 6L)))
+                .expectNext(new CapacityDeletionReply(CapacityDeletionReply.Outcome.PENDING, List.of(
+                        new CapacityDeletion(5L, CapacityDeletion.Status.PENDIENTE),
+                        new CapacityDeletion(6L, CapacityDeletion.Status.INEXISTENTE))))
+                .verifyComplete();
+
+        var wrongStatus = WebClient.builder().exchangeFunction(request -> Mono.just(json(HttpStatus.ACCEPTED, """
+                {"operationId":"key","pending":false,"results":[{"id":5,"status":"ELIMINADA"}]}
+                """)));
+        StepVerifier.create(client(wrongStatus, Duration.ofSeconds(10)).deleteCapacities("key", List.of(5L)))
+                .expectNext(CapacityDeletionReply.pending(List.of(5L)))
+                .verifyComplete();
     }
 
     @Test

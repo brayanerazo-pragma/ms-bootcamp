@@ -3,16 +3,19 @@ package com.example.resilient_api.infrastructure.adapters.persistenceadapter;
 import com.example.resilient_api.domain.model.Bootcamp;
 import com.example.resilient_api.domain.model.BootcampDeletion;
 import com.example.resilient_api.domain.model.BootcampListQuery;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.r2dbc.core.DatabaseClient;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
 import java.time.LocalDate;
@@ -20,6 +23,9 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.IntStream;
 
@@ -38,9 +44,14 @@ class BootcampPersistenceIntegrationTest {
     @Autowired
     private WebTestClient webClient;
 
+    @Autowired
+    private DatabaseClient databaseClient;
+
     private static HttpServer capacityServer;
     private static final AtomicReference<String> REQUEST_BODY = new AtomicReference<>();
     private static final AtomicReference<String> DELETION_BODY = new AtomicReference<>();
+    private static final AtomicInteger RETRY_ATTEMPTS = new AtomicInteger();
+    private static final List<String> RETRY_KEYS = new CopyOnWriteArrayList<>();
 
     @DynamicPropertySource
     static void database(DynamicPropertyRegistry registry) throws IOException {
@@ -62,10 +73,22 @@ class BootcampPersistenceIntegrationTest {
             }
         });
         capacityServer.createContext("/capacidades/eliminaciones", exchange -> {
-            DELETION_BODY.set(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
-            byte[] body = "{\"operationId\":\"op\",\"pending\":false,\"results\":[]}".getBytes(StandardCharsets.UTF_8);
+            String request = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            DELETION_BODY.set(request);
+            String key = exchange.getRequestHeaders().getFirst("Idempotency-Key");
+            var ids = new ObjectMapper().readTree(request).path("ids");
+            boolean retryScenario = ids.size() == 1 && ids.get(0).asLong() == 904L;
+            if (retryScenario) {
+                RETRY_KEYS.add(key);
+            }
+            int status = retryScenario && RETRY_ATTEMPTS.incrementAndGet() <= 3 ? 503 : 200;
+            String results = java.util.stream.StreamSupport.stream(ids.spliterator(), false)
+                    .map(id -> "{\"id\":" + id.asLong() + ",\"status\":\"ELIMINADA\"}")
+                    .collect(java.util.stream.Collectors.joining(","));
+            byte[] body = ("{\"operationId\":\"" + key + "\",\"pending\":false,\"results\":["
+                    + results + "]}").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
-            exchange.sendResponseHeaders(200, body.length);
+            exchange.sendResponseHeaders(status, body.length);
             try (var output = exchange.getResponseBody()) {
                 output.write(body);
             }
@@ -147,6 +170,67 @@ class BootcampPersistenceIntegrationTest {
                 .verifyComplete();
         StepVerifier.create(adapter.completeDeletion(third).then(adapter.findDeletion(third)))
                 .verifyComplete();
+    }
+
+    @Test
+    void retriesPendingDeletionWithSameKeyAfterDownstreamFailure() {
+        RETRY_ATTEMPTS.set(0);
+        RETRY_KEYS.clear();
+        Long id = adapter.save(new Bootcamp(null, "Retry HU006", "Retry", LocalDate.of(2028, 1, 1), 1,
+                List.of(904L))).block().id();
+
+        webClient.delete().uri("/bootcamps/" + id).header("X-Role", "ADMIN")
+                .exchange().expectStatus().isAccepted().expectBody()
+                .jsonPath("$.pending").isEqualTo(true)
+                .jsonPath("$.capacidades[0].status").isEqualTo("PENDIENTE");
+        StepVerifier.create(adapter.findDeletion(id))
+                .assertNext(deletion -> assertThat(deletion.capacidadIds()).containsExactly(904L))
+                .verifyComplete();
+
+        webClient.delete().uri("/bootcamps/" + id).header("X-Role", "ADMIN")
+                .exchange().expectStatus().isOk().expectBody()
+                .jsonPath("$.pending").isEqualTo(false)
+                .jsonPath("$.capacidades[0].status").isEqualTo("ELIMINADA");
+        assertThat(RETRY_KEYS).hasSize(4).doesNotContainNull().allMatch(RETRY_KEYS.get(0)::equals);
+        StepVerifier.create(adapter.findDeletion(id)).verifyComplete();
+    }
+
+    @Test
+    void rollsBackBootcampDeletionIfPendingRecordCannotBeStored() {
+        String key = UUID.randomUUID().toString();
+        Long first = adapter.save(new Bootcamp(null, "Rollback A", "A", LocalDate.of(2028, 1, 1), 1,
+                List.of(905L))).block().id();
+        Long second = adapter.save(new Bootcamp(null, "Rollback B", "B", LocalDate.of(2028, 1, 1), 1,
+                List.of(906L))).block().id();
+
+        StepVerifier.create(adapter.delete(first, key)).expectNextCount(1).verifyComplete();
+        StepVerifier.create(adapter.delete(second, key)).expectError().verify();
+        StepVerifier.create(databaseClient.sql("SELECT COUNT(*) AS total FROM bootcamp_capacidades WHERE bootcamp_id = :id")
+                        .bind("id", second).map((row, metadata) -> row.get("total", Long.class)).one())
+                .expectNext(1L).verifyComplete();
+        StepVerifier.create(adapter.delete(second, UUID.randomUUID().toString()))
+                .expectNextCount(1).verifyComplete();
+        StepVerifier.create(Mono.when(adapter.completeDeletion(first), adapter.completeDeletion(second)))
+                .verifyComplete();
+    }
+
+    @Test
+    void concurrentlyDeletingBootcampsPreservesExactlyOneExclusiveDeletion() {
+        for (int attempt = 0; attempt < 10; attempt++) {
+            long capacityId = 10000L + attempt;
+            Long first = adapter.save(new Bootcamp(null, "Concurrent A " + attempt, "A",
+                    LocalDate.of(2028, 1, 1), 1, List.of(capacityId))).block().id();
+            Long second = adapter.save(new Bootcamp(null, "Concurrent B " + attempt, "B",
+                    LocalDate.of(2028, 1, 1), 1, List.of(capacityId))).block().id();
+            StepVerifier.create(Mono.zip(adapter.delete(first, UUID.randomUUID().toString()),
+                            adapter.delete(second, UUID.randomUUID().toString())))
+                    .assertNext(pair -> assertThat(List.of(pair.getT1(), pair.getT2()).stream()
+                            .flatMap(deletion -> deletion.capacidadIds().stream()).toList())
+                            .containsExactly(capacityId))
+                    .verifyComplete();
+            StepVerifier.create(Mono.when(adapter.completeDeletion(first), adapter.completeDeletion(second)))
+                    .verifyComplete();
+        }
     }
 
     private void assertNames(BootcampListQuery query, String... names) {

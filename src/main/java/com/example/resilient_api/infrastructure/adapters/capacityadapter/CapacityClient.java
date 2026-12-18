@@ -77,7 +77,7 @@ public class CapacityClient implements CapacityGateway {
                 .header("Idempotency-Key", operationKey)
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(new IdsRequest(ids))
-                .exchangeToMono(this::toDeletionReply)
+                .exchangeToMono(response -> toDeletionReply(response, operationKey, ids))
                 .timeout(timeout)
                 .retryWhen(Retry.backoff(2, Duration.ofMillis(200))
                         .filter(this::isTransient)
@@ -88,10 +88,10 @@ public class CapacityClient implements CapacityGateway {
                 });
     }
 
-    private Mono<CapacityDeletionReply> toDeletionReply(ClientResponse response) {
+    private Mono<CapacityDeletionReply> toDeletionReply(ClientResponse response, String operationKey, List<Long> ids) {
         return switch (response.statusCode().value()) {
-            case 200 -> readDeletionBody(response, CapacityDeletionReply.Outcome.COMPLETED);
-            case 202 -> readDeletionBody(response, CapacityDeletionReply.Outcome.PENDING);
+            case 200 -> readDeletionBody(response, operationKey, ids, false);
+            case 202 -> readDeletionBody(response, operationKey, ids, true);
             default -> response.statusCode().is4xxClientError()
                     ? response.releaseBody().thenReturn(
                             new CapacityDeletionReply(CapacityDeletionReply.Outcome.CONFLICT, List.of()))
@@ -99,11 +99,32 @@ public class CapacityClient implements CapacityGateway {
         };
     }
 
-    private Mono<CapacityDeletionReply> readDeletionBody(ClientResponse response, CapacityDeletionReply.Outcome outcome) {
+    private Mono<CapacityDeletionReply> readDeletionBody(ClientResponse response, String operationKey,
+                                                         List<Long> ids, boolean pending) {
         return response.bodyToMono(CapacityDeletionClientDto.class)
                 .switchIfEmpty(Mono.error(new IllegalStateException("Empty capacity deletion response")))
-                .map(body -> new CapacityDeletionReply(outcome,
-                        body.results().stream().map(mapper::toModel).toList()));
+                .map(body -> {
+                    if (!validDeletionBody(body, operationKey, ids, pending)) {
+                        throw new IllegalStateException("Invalid capacity deletion response");
+                    }
+                    return new CapacityDeletionReply(pending ? CapacityDeletionReply.Outcome.PENDING
+                            : CapacityDeletionReply.Outcome.COMPLETED,
+                            body.results().stream().map(mapper::toModel).toList());
+                });
+    }
+
+    private boolean validDeletionBody(CapacityDeletionClientDto body, String operationKey,
+                                      List<Long> ids, boolean pending) {
+        if (!operationKey.equals(body.operationId()) || body.pending() == null || body.pending() != pending
+                || body.results() == null || body.results().size() != ids.size()) {
+            return false;
+        }
+        List<String> statuses = pending ? List.of("ELIMINADA", "INEXISTENTE", "PENDIENTE")
+                : List.of("ELIMINADA", "INEXISTENTE");
+        return body.results().stream().allMatch(item -> item != null && item.id() != null
+                        && item.status() != null && statuses.contains(item.status()))
+                && body.results().stream().map(CapacityDeletionClientDto.ResultDto::id).distinct().sorted().toList()
+                .equals(ids.stream().distinct().sorted().toList());
     }
 
     private boolean isTransient(Throwable error) {

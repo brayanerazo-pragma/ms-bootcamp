@@ -80,7 +80,9 @@ usa ningun otro bootcamp. La respuesta es
 Ante 202, repite el mismo `DELETE`: se reutilizan la misma `Idempotency-Key` y
 los mismos IDs guardados en `bootcamp_eliminaciones` y
 `bootcamp_eliminacion_capacidades`. No hay reintentos en segundo plano. Una
-eliminacion en revision responde 409 hasta que se resuelva manualmente.
+eliminacion en revision responde 409 hasta que se resuelva manualmente. Si la
+respuesta de capacidad no confirma la clave, todos los IDs y estados esperados,
+la operacion permanece pendiente para evitar una confirmacion incompleta.
 
 `schema.sql` crea el indice `idx_bootcamp_capacidades_capacidad` solo al crear
 la tabla `bootcamp_capacidades`. En bases existentes agregalo manualmente:
