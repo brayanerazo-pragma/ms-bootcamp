@@ -63,9 +63,11 @@ La documentacion interactiva esta en `/swagger-ui.html` y OpenAPI en
 
 ## Horario y consulta por ID
 
-`POST /bootcamps` exige `horaInicio` y `horaFin` (`HH:mm`, zona `America/Bogota`,
-sin conversion) con `horaInicio < horaFin`; si faltan, tienen otro formato o
-no cumplen el orden responde 400. `fechaFin` no se envia: se calcula como
+`POST /bootcamps` acepta `horaInicio` y `horaFin` (`HH:mm`, zona `America/Bogota`,
+sin conversion) como campos opcionales, que se envian juntos con `horaInicio < horaFin`.
+Si se omiten ambos, el bootcamp ocupa el dia completo (`00:00` a `23:59`), de modo
+que la regla de no solapamiento de ms-persona lo trata como un bootcamp de todo el dia.
+Si se envia solo uno, tienen otro formato o no cumplen el orden responde 400. `fechaFin` no se envia: se calcula como
 `fechaLanzamiento + duracionDias - 1` (ambos dias incluidos) y no se guarda.
 
 `GET /bootcamps/{id}` devuelve `id`, `nombre`, `fechaLanzamiento`,
