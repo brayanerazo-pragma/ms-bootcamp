@@ -12,6 +12,7 @@ import com.example.resilient_api.domain.model.CapacityDeletion;
 import com.example.resilient_api.domain.model.CapacityDeletionReply;
 import com.example.resilient_api.domain.spi.BootcampPersistencePort;
 import com.example.resilient_api.domain.spi.CapacityGateway;
+import com.example.resilient_api.domain.spi.ReportGateway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -31,6 +32,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -48,11 +50,14 @@ class BootcampUseCaseTest {
     @Mock
     private CapacityGateway capacityGateway;
 
+    @Mock
+    private ReportGateway reportGateway;
+
     private BootcampUseCase useCase;
 
     @BeforeEach
     void setUp() {
-        useCase = new BootcampUseCase(persistencePort, CLOCK, capacityGateway);
+        useCase = new BootcampUseCase(persistencePort, CLOCK, capacityGateway, reportGateway);
     }
 
     @ParameterizedTest
@@ -318,6 +323,34 @@ class BootcampUseCaseTest {
     }
 
     @Test
+    void notifiesReportOnceAfterSavingTheBootcamp() {
+        stubSuccessfulPersistence();
+
+        StepVerifier.create(useCase.register(bootcamp(List.of(1L, 2L))))
+                .assertNext(saved -> verify(reportGateway).notifyBootcampRegistered(saved))
+                .verifyComplete();
+    }
+
+    @Test
+    void registrationSucceedsEvenIfReportGatewayFails() {
+        stubSuccessfulPersistence();
+        when(reportGateway.notifyBootcampRegistered(any())).thenReturn(Mono.error(new IllegalStateException("down")));
+
+        StepVerifier.create(useCase.register(bootcamp(List.of(1L))))
+                .assertNext(saved -> assertThat(saved.nombre()).isEqualTo("Bootcamp Java"))
+                .verifyComplete();
+    }
+
+    @Test
+    void doesNotNotifyReportWhenRegistrationIsRejected() {
+        expectBusinessError(bootcamp(List.of()), TechnicalMessage.BOOTCAMP_INVALID_CAPACITY_COUNT);
+        when(persistencePort.existsByNombreIgnoreCase("Bootcamp Java")).thenReturn(Mono.just(true));
+        expectBusinessError(bootcamp(List.of(1L)), TechnicalMessage.BOOTCAMP_NAME_ALREADY_EXISTS);
+
+        verifyNoInteractions(reportGateway);
+    }
+
+    @Test
     void findsBootcampById() {
         Bootcamp bootcamp = bootcamp(List.of(1L));
         when(persistencePort.findById(7L)).thenReturn(Mono.just(bootcamp));
@@ -357,5 +390,6 @@ class BootcampUseCaseTest {
     private void stubSuccessfulPersistence() {
         when(persistencePort.existsByNombreIgnoreCase(anyString())).thenReturn(Mono.just(false));
         when(persistencePort.save(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
+        lenient().when(reportGateway.notifyBootcampRegistered(any())).thenReturn(Mono.empty());
     }
 }
