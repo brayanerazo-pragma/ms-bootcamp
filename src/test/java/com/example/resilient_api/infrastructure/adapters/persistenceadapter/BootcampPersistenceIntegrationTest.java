@@ -119,6 +119,10 @@ class BootcampPersistenceIntegrationTest {
                 })
                 .verifyComplete();
         StepVerifier.create(adapter.findById(Long.MAX_VALUE)).verifyComplete();
+
+        // Limpia el registro para no alterar las pruebas que cuentan filas.
+        adapter.delete(saved.id(), UUID.randomUUID().toString()).block();
+        adapter.completeDeletion(saved.id()).block();
     }
 
     @Test
@@ -156,6 +160,9 @@ class BootcampPersistenceIntegrationTest {
                 .exchange().expectStatus().isOk().expectBody()
                 .jsonPath("$.totalElements").isEqualTo(105)
                 .jsonPath("$.content[0].nombre").isEqualTo("Alpha")
+                .jsonPath("$.content[0].fechaFin").isEqualTo("2028-01-01")
+                .jsonPath("$.content[0].horaInicio").isEqualTo("08:00")
+                .jsonPath("$.content[0].horaFin").isEqualTo("12:00")
                 .jsonPath("$.content[0].capacidades[0].nombre").isEqualTo("Backend")
                 .jsonPath("$.content[0].capacidades[0].tecnologias[0].nombre").isEqualTo("Java");
         assertThat(REQUEST_BODY.get()).isEqualTo("{\"ids\":[3]}");
