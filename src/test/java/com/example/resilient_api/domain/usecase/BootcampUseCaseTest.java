@@ -300,6 +300,39 @@ class BootcampUseCaseTest {
     }
 
     @Test
+    void rejectsBootcampWhenSomeCapacityDoesNotExist() {
+        when(persistencePort.existsByNombreIgnoreCase(anyString())).thenReturn(Mono.just(false));
+        when(capacityGateway.findByIds(List.of(1L, 2L)))
+                .thenReturn(Mono.just(List.of(new Capacity(1L, "Capacidad 1", List.of()))));
+
+        expectBusinessError(bootcamp(List.of(1L, 2L)), TechnicalMessage.CAPACITY_NOT_FOUND);
+        verify(persistencePort, never()).save(any());
+        verifyNoInteractions(reportGateway);
+    }
+
+    @Test
+    void doesNotSaveWhenCapacityServiceIsUnavailable() {
+        when(persistencePort.existsByNombreIgnoreCase(anyString())).thenReturn(Mono.just(false));
+        when(capacityGateway.findByIds(any()))
+                .thenReturn(Mono.error(new BusinessException(TechnicalMessage.CAPACITY_SERVICE_UNAVAILABLE)));
+
+        expectBusinessError(bootcamp(List.of(1L)), TechnicalMessage.CAPACITY_SERVICE_UNAVAILABLE);
+        verify(persistencePort, never()).save(any());
+    }
+
+    @Test
+    void assignsFullDayScheduleWhenNoTimesAreProvided() {
+        stubSuccessfulPersistence();
+
+        StepVerifier.create(useCase.register(withSchedule(null, null)))
+                .assertNext(saved -> {
+                    assertThat(saved.horaInicio()).isEqualTo(Bootcamp.HORA_INICIO_POR_DEFECTO);
+                    assertThat(saved.horaFin()).isEqualTo(Bootcamp.HORA_FIN_POR_DEFECTO);
+                })
+                .verifyComplete();
+    }
+
+    @Test
     void rejectsMissingStartOrEndTime() {
         expectBusinessError(withSchedule(null, java.time.LocalTime.of(12, 0)), TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
         expectBusinessError(withSchedule(java.time.LocalTime.of(8, 0), null), TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
@@ -391,5 +424,8 @@ class BootcampUseCaseTest {
         when(persistencePort.existsByNombreIgnoreCase(anyString())).thenReturn(Mono.just(false));
         when(persistencePort.save(any())).thenAnswer(invocation -> Mono.just(invocation.getArgument(0)));
         lenient().when(reportGateway.notifyBootcampRegistered(any())).thenReturn(Mono.empty());
+        lenient().when(capacityGateway.findByIds(any())).thenAnswer(invocation ->
+                Mono.just(invocation.<List<Long>>getArgument(0).stream()
+                        .map(id -> new Capacity(id, "Capacidad " + id, List.of())).toList()));
     }
 }

@@ -61,11 +61,21 @@ o no se puede leer su respuesta, se devuelve 503 sin datos parciales.
 La documentacion interactiva esta en `/swagger-ui.html` y OpenAPI en
 `/v3/api-docs`.
 
+## Validacion de capacidades al registrar
+
+`POST /bootcamps` comprueba en ms-capacidad (`POST /capacidades/por-ids`) que todas las capacidades
+indicadas existan antes de guardar el bootcamp. Si alguna no existe responde `404` con codigo
+`404-BOOTCAMP-02` y `param: capacidadIds`; si ms-capacidad no responde, `503` (`503-BOOTCAMP-01`) y
+no se guarda nada. Los IDs repetidos o no positivos y la cantidad (1 a 4) siguen validandose antes
+con `400`. Decision del usuario (2026-12-18); la HU 4 original no lo exige.
+
 ## Horario y consulta por ID
 
-`POST /bootcamps` exige `horaInicio` y `horaFin` (`HH:mm`, zona `America/Bogota`,
-sin conversion) con `horaInicio < horaFin`; si faltan, tienen otro formato o
-no cumplen el orden responde 400. `fechaFin` no se envia: se calcula como
+`POST /bootcamps` acepta `horaInicio` y `horaFin` (`HH:mm`, zona `America/Bogota`,
+sin conversion) como campos opcionales, que se envian juntos con `horaInicio < horaFin`.
+Si se omiten ambos, el bootcamp ocupa el dia completo (`00:00` a `23:59`), de modo
+que la regla de no solapamiento de ms-persona lo trata como un bootcamp de todo el dia.
+Si se envia solo uno, tienen otro formato o no cumplen el orden responde 400. `fechaFin` no se envia: se calcula como
 `fechaLanzamiento + duracionDias - 1` (ambos dias incluidos) y no se guarda.
 
 `GET /bootcamps/{id}` devuelve `id`, `nombre`, `fechaLanzamiento`,

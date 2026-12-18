@@ -17,6 +17,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -41,7 +42,19 @@ public class BootcampUseCase {
             return persistencePort.existsByNombreIgnoreCase(validated.nombre())
                     .flatMap(exists -> Boolean.TRUE.equals(exists)
                             ? Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_NAME_ALREADY_EXISTS))
-                            : persistencePort.save(validated).flatMap(this::notifyReport));
+                            : validateCapacitiesExist(validated.capacidadIds())
+                                    .then(Mono.defer(() -> persistencePort.save(validated)))
+                                    .flatMap(this::notifyReport));
+        });
+    }
+
+    /** Cada capacidad debe existir en ms-capacidad; si ese servicio falla se propaga su error (503). */
+    private Mono<Void> validateCapacitiesExist(List<Long> ids) {
+        return capacityGateway.findByIds(ids).flatMap(found -> {
+            Set<Long> existing = found.stream().map(Capacity::id).collect(Collectors.toSet());
+            return existing.containsAll(ids)
+                    ? Mono.<Void>empty()
+                    : Mono.error(new BusinessException(TechnicalMessage.CAPACITY_NOT_FOUND));
         });
     }
 

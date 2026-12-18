@@ -71,7 +71,7 @@ public class GlobalWebExceptionHandler implements WebExceptionHandler {
                 case BOOTCAMP_NAME_ALREADY_EXISTS, BOOTCAMP_DELETION_IN_REVIEW -> HttpStatus.CONFLICT;
                 case BOOTCAMP_ROLE_REQUIRED, BOOTCAMP_LIST_ROLE_REQUIRED, BOOTCAMP_DELETE_ROLE_REQUIRED ->
                         HttpStatus.FORBIDDEN;
-                case BOOTCAMP_NOT_FOUND -> HttpStatus.NOT_FOUND;
+                case BOOTCAMP_NOT_FOUND, CAPACITY_NOT_FOUND -> HttpStatus.NOT_FOUND;
                 default -> HttpStatus.BAD_REQUEST;
             };
             return new ErrorDetails(status, message);

@@ -196,11 +196,12 @@ public class BootcampOpenApiConfig {
                         Registra un bootcamp y devuelve el recurso creado.
                         El nombre y la descripción se recortan; el nombre es único sin distinguir mayúsculas/minúsculas.
                         La fecha de lanzamiento debe ser posterior a la fecha actual.
-                        horaInicio y horaFin son obligatorias (HH:mm, zona America/Bogota, sin conversión) y
-                        horaInicio debe ser anterior a horaFin. fechaFin no se envía: se calcula como
+                        horaInicio y horaFin son opcionales y se envían juntas (HH:mm, zona America/Bogota, sin conversión);
+                        horaInicio debe ser anterior a horaFin y, si se omiten ambas, el bootcamp ocupa el día completo
+                        (00:00 a 23:59). fechaFin no se envía: se calcula como
                         fechaLanzamiento + duracionDias - 1 (ambos días incluidos).
-                        Se aceptan entre 1 y 4 IDs de capacidades positivos y no repetidos; actualmente se guardan
-                        como referencias y no se consulta su existencia en ms-capacidad.
+                        Se aceptan entre 1 y 4 IDs de capacidades positivos y no repetidos; todos deben existir en
+                        ms-capacidad (404 si alguno no existe, 503 si ese servicio no responde).
                         Requiere la cabecera X-Role con valor ADMIN. Esta comprobación de rol no autentica al emisor
                         ni sustituye un mecanismo de autenticación.
                         """)
@@ -250,12 +251,20 @@ public class BootcampOpenApiConfig {
                                 "403-BOOTCAMP-01",
                                 "X-Role",
                                 "Se requiere el rol ADMIN para registrar bootcamps."))
+                        .addApiResponse("404", errorResponse(
+                                "Alguna de las capacidades indicadas no existe en ms-capacidad",
+                                "No encontrado",
+                                "404-BOOTCAMP-02",
+                                "capacidadIds",
+                                "Alguna de las capacidades indicadas no existe."))
                         .addApiResponse("409", errorResponse(
                                 "Ya existe un bootcamp con el mismo nombre",
                                 "Conflicto",
                                 "409-BOOTCAMP-01",
                                 "nombre",
                                 "Ya existe un bootcamp con ese nombre."))
+                        .addApiResponse("503", errorResponse("Servicio de capacidades no disponible", "Servicio no disponible",
+                                "503-BOOTCAMP-01", null, "El servicio de capacidades no está disponible."))
                         .addApiResponse("415", errorResponse(
                                 "El tipo de contenido de la solicitud no es application/json",
                                 "Tipo de contenido no soportado",

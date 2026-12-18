@@ -34,16 +34,16 @@ public record BootcampRequest(
                 minimum = "1")
         Integer duracionDias,
         @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "HH:mm")
-        @Schema(description = "Hora diaria de inicio HH:mm (zona America/Bogota); debe ser anterior a horaFin",
+        @Schema(description = "Hora diaria de inicio HH:mm (zona America/Bogota). Opcional, pero se envia junto con horaFin y es anterior a ella. Si se omiten ambas, el bootcamp ocupa el dia completo (00:00 a 23:59)",
                 example = "08:00",
-                requiredMode = Schema.RequiredMode.REQUIRED,
+                requiredMode = Schema.RequiredMode.NOT_REQUIRED,
                 type = "string",
                 pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")
         LocalTime horaInicio,
         @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "HH:mm")
-        @Schema(description = "Hora diaria de fin HH:mm (zona America/Bogota); posterior a horaInicio",
+        @Schema(description = "Hora diaria de fin HH:mm (zona America/Bogota). Opcional, se envia junto con horaInicio y es posterior a ella. Si se omiten ambas, el bootcamp ocupa el dia completo (00:00 a 23:59)",
                 example = "12:00",
-                requiredMode = Schema.RequiredMode.REQUIRED,
+                requiredMode = Schema.RequiredMode.NOT_REQUIRED,
                 type = "string",
                 pattern = "^([01][0-9]|2[0-3]):[0-5][0-9]$")
         LocalTime horaFin,

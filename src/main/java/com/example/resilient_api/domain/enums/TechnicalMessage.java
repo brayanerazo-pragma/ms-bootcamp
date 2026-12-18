@@ -29,6 +29,7 @@ public enum TechnicalMessage {
     BOOTCAMP_INVALID_ID("400-BOOTCAMP-08", "El ID del bootcamp debe ser un entero positivo.", "id"),
     BOOTCAMP_DELETE_ROLE_REQUIRED("403-BOOTCAMP-03", "Se requiere el rol ADMIN para eliminar bootcamps.", "X-Role"),
     BOOTCAMP_NOT_FOUND("404-BOOTCAMP-01", "El bootcamp no existe.", "id"),
+    CAPACITY_NOT_FOUND("404-BOOTCAMP-02", "Alguna de las capacidades indicadas no existe.", "capacidadIds"),
     BOOTCAMP_DELETION_IN_REVIEW("409-BOOTCAMP-02", "La eliminación de capacidades fue rechazada y requiere revisión.", "id"),
     CAPACITY_SERVICE_UNAVAILABLE("503-BOOTCAMP-01", "El servicio de capacidades no está disponible.", "");
 

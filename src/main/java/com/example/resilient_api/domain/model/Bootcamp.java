@@ -21,6 +21,10 @@ public record Bootcamp(
         LocalTime horaFin,
         List<Long> capacidadIds) {
 
+    /** Horario diario que se asigna cuando la solicitud no indica horas: el dia completo. */
+    public static final LocalTime HORA_INICIO_POR_DEFECTO = LocalTime.of(0, 0);
+    public static final LocalTime HORA_FIN_POR_DEFECTO = LocalTime.of(23, 59);
+
     public Bootcamp {
         capacidadIds = capacidadIds == null
                 ? null
@@ -53,8 +57,10 @@ public record Bootcamp(
         if (bootcamp.duracionDias == null || bootcamp.duracionDias <= 0) {
             throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_DURATION);
         }
-        if (bootcamp.horaInicio == null || bootcamp.horaFin == null
-                || !bootcamp.horaInicio.isBefore(bootcamp.horaFin)) {
+        boolean sinHoras = bootcamp.horaInicio == null && bootcamp.horaFin == null;
+        LocalTime horaInicio = sinHoras ? HORA_INICIO_POR_DEFECTO : bootcamp.horaInicio;
+        LocalTime horaFin = sinHoras ? HORA_FIN_POR_DEFECTO : bootcamp.horaFin;
+        if (horaInicio == null || horaFin == null || !horaInicio.isBefore(horaFin)) {
             throw new BusinessException(TechnicalMessage.BOOTCAMP_INVALID_SCHEDULE);
         }
         List<Long> capacidadIds = bootcamp.capacidadIds;
@@ -70,7 +76,7 @@ public record Bootcamp(
         }
 
         return new Bootcamp(bootcamp.id, normalizedName, normalizedDescription,
-                bootcamp.fechaLanzamiento, bootcamp.duracionDias, bootcamp.horaInicio, bootcamp.horaFin,
+                bootcamp.fechaLanzamiento, bootcamp.duracionDias, horaInicio, horaFin,
                 capacidadIds);
     }
 
