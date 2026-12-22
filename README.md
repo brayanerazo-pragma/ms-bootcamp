@@ -92,13 +92,16 @@ tabla. Una base local creada antes de esta HU necesita recrear la tabla
 Tras guardar un bootcamp, `ms-bootcamp` envia `POST /reportes/bootcamps` a
 ms-reporte con `bootcampId`, `nombre`, `descripcion`, `fechaLanzamiento`,
 `duracion` (en dias) y las capacidades con sus tecnologias, obtenidas de
-ms-capacidad (`POST /capacidades/por-ids`). El envio ocurre en segundo plano:
-la respuesta del registro no espera a ms-reporte. Usa timeout
+ms-capacidad. El aviso se guarda en la tabla `reportes_pendientes` dentro de la
+misma transaccion que el bootcamp (outbox) y una tarea en segundo plano lo envia
+cada 2s: la respuesta del registro no espera a ms-reporte. Cada envio usa timeout
 (`REPORT_SERVICE_TIMEOUT`, def. 2s) y hasta 2 reintentos ante timeout, errores de
-red o 5xx; ms-reporte es idempotente por `bootcampId`. Si ms-reporte o
-ms-capacidad fallan, solo se registra un aviso en el log y el registro no se ve
-afectado (consistencia eventual: ese bootcamp no queda en el reporte). Variables:
+red o 5xx. Si aun asi falla, el aviso queda pendiente y se reintenta con esperas
+crecientes de hasta 15s, incluso tras reiniciar ms-bootcamp. La entrega es "al
+menos una vez"; ms-reporte es idempotente por `bootcampId`. Los bootcamps creados
+antes de existir la tabla no se reenvian. Variables:
 `REPORT_SERVICE_BASE_URL` (def. http://localhost:8085) y `REPORT_SERVICE_TIMEOUT`.
+La propiedad `report-service.delivery.enabled=false` desactiva el envio.
 
 No se notifica la eliminacion: la HU-006 deja pendiente decidir si se conserva
 el historial del reporte, y no se borran reportes hasta resolverlo.

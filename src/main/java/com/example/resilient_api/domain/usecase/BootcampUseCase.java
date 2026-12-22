@@ -10,14 +10,12 @@ import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.Capacity;
 import com.example.resilient_api.domain.spi.BootcampPersistencePort;
 import com.example.resilient_api.domain.spi.CapacityGateway;
-import com.example.resilient_api.domain.spi.ReportGateway;
 import reactor.core.publisher.Mono;
 
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -26,14 +24,11 @@ public class BootcampUseCase {
     private final BootcampPersistencePort persistencePort;
     private final Clock clock;
     private final CapacityGateway capacityGateway;
-    private final ReportGateway reportGateway;
 
-    public BootcampUseCase(BootcampPersistencePort persistencePort, Clock clock, CapacityGateway capacityGateway,
-                           ReportGateway reportGateway) {
+    public BootcampUseCase(BootcampPersistencePort persistencePort, Clock clock, CapacityGateway capacityGateway) {
         this.persistencePort = persistencePort;
         this.clock = clock;
         this.capacityGateway = capacityGateway;
-        this.reportGateway = reportGateway;
     }
 
     public Mono<Bootcamp> register(Bootcamp bootcamp) {
@@ -43,26 +38,22 @@ public class BootcampUseCase {
                     .flatMap(exists -> Boolean.TRUE.equals(exists)
                             ? Mono.error(new BusinessException(TechnicalMessage.BOOTCAMP_NAME_ALREADY_EXISTS))
                             : validateCapacitiesExist(validated.capacidadIds())
-                                    .then(Mono.defer(() -> persistencePort.save(validated)))
-                                    .flatMap(this::notifyReport));
+                                    .flatMap(capacities -> persistencePort.save(validated, capacities)));
         });
     }
 
-    /** Cada capacidad debe existir en ms-capacidad; si ese servicio falla se propaga su error (503). */
-    private Mono<Void> validateCapacitiesExist(List<Long> ids) {
+    /**
+     * Cada capacidad debe existir en ms-capacidad; si ese servicio falla se propaga su error (503).
+     * Las devuelve en el orden solicitado.
+     */
+    private Mono<List<Capacity>> validateCapacitiesExist(List<Long> ids) {
         return capacityGateway.findByIds(ids).flatMap(found -> {
-            Set<Long> existing = found.stream().map(Capacity::id).collect(Collectors.toSet());
-            return existing.containsAll(ids)
-                    ? Mono.<Void>empty()
+            Map<Long, Capacity> byId = found.stream().collect(
+                    Collectors.toMap(Capacity::id, Function.identity(), (first, second) -> first));
+            return byId.keySet().containsAll(ids)
+                    ? Mono.just(ids.stream().map(byId::get).toList())
                     : Mono.error(new BusinessException(TechnicalMessage.CAPACITY_NOT_FOUND));
         });
-    }
-
-    /** El aviso a ms-reporte es de mejor esfuerzo: nunca cambia el resultado del registro. */
-    private Mono<Bootcamp> notifyReport(Bootcamp saved) {
-        return reportGateway.notifyBootcampRegistered(saved)
-                .onErrorResume(error -> Mono.empty())
-                .thenReturn(saved);
     }
 
     public Mono<Bootcamp> findById(Long bootcampId) {

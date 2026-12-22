@@ -4,12 +4,16 @@ import com.example.resilient_api.domain.model.Bootcamp;
 import com.example.resilient_api.domain.model.BootcampDeletion;
 import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.BootcampPage;
+import com.example.resilient_api.domain.model.Capacity;
 import reactor.core.publisher.Mono;
+
+import java.util.List;
 
 public interface BootcampPersistencePort {
     Mono<Boolean> existsByNombreIgnoreCase(String nombre);
 
-    Mono<Bootcamp> save(Bootcamp bootcamp);
+    /** Guarda el bootcamp y su reporte pendiente en una misma transacción. */
+    Mono<Bootcamp> save(Bootcamp bootcamp, List<Capacity> capacidades);
 
     Mono<Bootcamp> findById(Long bootcampId);
 
