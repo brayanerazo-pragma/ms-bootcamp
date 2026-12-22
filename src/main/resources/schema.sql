@@ -34,6 +34,16 @@ CREATE TABLE IF NOT EXISTS bootcamp_eliminaciones (
     CONSTRAINT chk_bootcamp_eliminacion_estado CHECK (estado IN ('PENDIENTE', 'REVISION'))
 );
 
+-- Reportes pendientes de entregar a ms-reporte. Sin FK: el reporte se conserva aunque se borre el bootcamp.
+CREATE TABLE IF NOT EXISTS reportes_pendientes (
+    bootcamp_id BIGINT NOT NULL,
+    payload TEXT NOT NULL,
+    intentos INTEGER NOT NULL DEFAULT 0,
+    proximo_intento TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+    PRIMARY KEY (bootcamp_id),
+    INDEX idx_reportes_pendientes_intento (proximo_intento)
+);
+
 CREATE TABLE IF NOT EXISTS bootcamp_eliminacion_capacidades (
     bootcamp_id BIGINT NOT NULL,
     capacidad_id BIGINT NOT NULL,

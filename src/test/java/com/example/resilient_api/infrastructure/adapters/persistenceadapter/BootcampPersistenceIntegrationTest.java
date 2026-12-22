@@ -3,6 +3,8 @@ package com.example.resilient_api.infrastructure.adapters.persistenceadapter;
 import com.example.resilient_api.domain.model.Bootcamp;
 import com.example.resilient_api.domain.model.BootcampDeletion;
 import com.example.resilient_api.domain.model.BootcampListQuery;
+import com.example.resilient_api.domain.model.BootcampReport;
+import com.example.resilient_api.domain.model.Capacity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
@@ -40,6 +42,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 class BootcampPersistenceIntegrationTest {
     @Autowired
     private BootcampPersistenceAdapter adapter;
+
+    @Autowired
+    private ReportOutboxAdapter outbox;
 
     @Autowired
     private WebTestClient webClient;
@@ -94,6 +99,7 @@ class BootcampPersistenceIntegrationTest {
             }
         });
         capacityServer.start();
+        registry.add("report-service.delivery.enabled", () -> "false");
         registry.add("capacity-service.base-url", () -> "http://127.0.0.1:" + capacityServer.getAddress().getPort());
     }
 
@@ -105,8 +111,51 @@ class BootcampPersistenceIntegrationTest {
     }
 
     @Test
+    void storesTheReportWithTheBootcampUntilItIsDelivered() {
+        List<Capacity> capacities = List.of(new Capacity(970L, "Backend",
+                List.of(new Capacity.Technology(9L, "Java"))));
+        Bootcamp saved = adapter.save(new Bootcamp(null, "Outbox HU008 " + System.nanoTime(), "Outbox",
+                LocalDate.of(2028, 3, 1), 10, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
+                List.of(970L)), capacities).block();
+
+        StepVerifier.create(outbox.findDue(1000).filter(r -> r.bootcamp().id().equals(saved.id())))
+                .expectNext(new BootcampReport(saved, capacities))
+                .verifyComplete();
+
+        outbox.markFailed(saved.id()).block();
+        StepVerifier.create(outbox.findDue(1000).filter(r -> r.bootcamp().id().equals(saved.id())))
+                .verifyComplete();
+
+        outbox.markDelivered(saved.id()).block();
+        assertThat(pendingReports(saved.id())).isZero();
+    }
+
+    @Test
+    void doesNotKeepTheBootcampWhenItsReportCannotBeStored() {
+        String name = "Outbox rollback " + System.nanoTime();
+        List<Capacity> tooBig = List.of(new Capacity(971L, "x".repeat(70_000), List.of()));
+
+        StepVerifier.create(adapter.save(new Bootcamp(null, name, "Outbox", LocalDate.of(2028, 3, 1), 10,
+                        java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(971L)), tooBig))
+                .expectError()
+                .verify();
+
+        StepVerifier.create(adapter.existsByNombreIgnoreCase(name)).expectNext(false).verifyComplete();
+    }
+
+    private long pendingReports(Long bootcampId) {
+        return databaseClient.sql("SELECT COUNT(*) AS total FROM reportes_pendientes WHERE bootcamp_id = :id")
+                .bind("id", bootcampId)
+                .map(row -> row.get("total", Long.class)).one().block();
+    }
+
+    private Mono<Bootcamp> save(Bootcamp bootcamp) {
+        return adapter.save(bootcamp, List.of());
+    }
+
+    @Test
     void savesAndFindsBootcampByIdWithScheduleAndCapacities() {
-        Bootcamp saved = adapter.save(new Bootcamp(null, "Horario HU4A", "Horario", LocalDate.of(2028, 3, 1), 10,
+        Bootcamp saved = save(new Bootcamp(null, "Horario HU4A", "Horario", LocalDate.of(2028, 3, 1), 10,
                 java.time.LocalTime.of(0, 0), java.time.LocalTime.of(23, 59), List.of(950L, 951L))).block();
 
         StepVerifier.create(adapter.findById(saved.id()))
@@ -132,7 +181,7 @@ class BootcampPersistenceIntegrationTest {
                 new Bootcamp(null, "Alpha", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(3L)),
                 new Bootcamp(null, "Bravo", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(4L, 5L)),
                 new Bootcamp(null, "Charlie", "C", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(6L, 7L, 8L)));
-        StepVerifier.create(Flux.fromIterable(records).concatMap(adapter::save).count())
+        StepVerifier.create(Flux.fromIterable(records).concatMap(this::save).count())
                 .expectNext(4L).verifyComplete();
 
         assertNames(new BootcampListQuery(0, 10, NOMBRE, ASC), "Alpha", "Bravo", "Charlie", "Delta");
@@ -145,7 +194,7 @@ class BootcampPersistenceIntegrationTest {
 
         var extra = IntStream.rangeClosed(1, 101).mapToObj(index -> new Bootcamp(
                 null, "Extra " + index, "Extra", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(1L))).toList();
-        StepVerifier.create(Flux.fromIterable(extra).concatMap(adapter::save).count())
+        StepVerifier.create(Flux.fromIterable(extra).concatMap(this::save).count())
                 .expectNext(101L).verifyComplete();
         StepVerifier.create(adapter.findPage(new BootcampListQuery(0, 100, NOMBRE, ASC)))
                 .assertNext(page -> {
@@ -170,11 +219,11 @@ class BootcampPersistenceIntegrationTest {
 
     @Test
     void deletesOnlyExclusiveCapacitiesAndKeepsPendingStateInMysql() {
-        Long first = adapter.save(new Bootcamp(null, "Eliminar A", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
+        Long first = save(new Bootcamp(null, "Eliminar A", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(901L, 902L))).block().id();
-        Long second = adapter.save(new Bootcamp(null, "Eliminar B", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
+        Long second = save(new Bootcamp(null, "Eliminar B", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(902L))).block().id();
-        Long third = adapter.save(new Bootcamp(null, "Eliminar C", "C", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
+        Long third = save(new Bootcamp(null, "Eliminar C", "C", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(903L))).block().id();
 
         webClient.delete().uri("/bootcamps/" + first).header("X-Role", "ADMIN")
@@ -200,7 +249,7 @@ class BootcampPersistenceIntegrationTest {
     void retriesPendingDeletionWithSameKeyAfterDownstreamFailure() {
         RETRY_ATTEMPTS.set(0);
         RETRY_KEYS.clear();
-        Long id = adapter.save(new Bootcamp(null, "Retry HU006", "Retry", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
+        Long id = save(new Bootcamp(null, "Retry HU006", "Retry", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(904L))).block().id();
 
         webClient.delete().uri("/bootcamps/" + id).header("X-Role", "ADMIN")
@@ -222,9 +271,9 @@ class BootcampPersistenceIntegrationTest {
     @Test
     void rollsBackBootcampDeletionIfPendingRecordCannotBeStored() {
         String key = UUID.randomUUID().toString();
-        Long first = adapter.save(new Bootcamp(null, "Rollback A", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
+        Long first = save(new Bootcamp(null, "Rollback A", "A", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(905L))).block().id();
-        Long second = adapter.save(new Bootcamp(null, "Rollback B", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
+        Long second = save(new Bootcamp(null, "Rollback B", "B", LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0),
                 List.of(906L))).block().id();
 
         StepVerifier.create(adapter.delete(first, key)).expectNextCount(1).verifyComplete();
@@ -242,9 +291,9 @@ class BootcampPersistenceIntegrationTest {
     void concurrentlyDeletingBootcampsPreservesExactlyOneExclusiveDeletion() {
         for (int attempt = 0; attempt < 10; attempt++) {
             long capacityId = 10000L + attempt;
-            Long first = adapter.save(new Bootcamp(null, "Concurrent A " + attempt, "A",
+            Long first = save(new Bootcamp(null, "Concurrent A " + attempt, "A",
                     LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(capacityId))).block().id();
-            Long second = adapter.save(new Bootcamp(null, "Concurrent B " + attempt, "B",
+            Long second = save(new Bootcamp(null, "Concurrent B " + attempt, "B",
                     LocalDate.of(2028, 1, 1), 1, java.time.LocalTime.of(8, 0), java.time.LocalTime.of(12, 0), List.of(capacityId))).block().id();
             StepVerifier.create(Mono.zip(adapter.delete(first, UUID.randomUUID().toString()),
                             adapter.delete(second, UUID.randomUUID().toString())))
