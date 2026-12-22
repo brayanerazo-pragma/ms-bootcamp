@@ -35,6 +35,7 @@ import static org.mockito.Mockito.when;
         webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
         properties = {
                 "spring.sql.init.mode=never",
+                "report-service.delivery.enabled=false",
                 "capacity-service.base-url=http://localhost:8082",
                 "spring.r2dbc.username=test",
                 "spring.r2dbc.password=test"

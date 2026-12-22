@@ -4,6 +4,8 @@ import com.example.resilient_api.domain.model.Bootcamp;
 import com.example.resilient_api.domain.model.BootcampDeletion;
 import com.example.resilient_api.domain.model.BootcampListQuery;
 import com.example.resilient_api.domain.model.BootcampPage;
+import com.example.resilient_api.domain.model.BootcampReport;
+import com.example.resilient_api.domain.model.Capacity;
 import com.example.resilient_api.domain.spi.BootcampPersistencePort;
 import com.example.resilient_api.infrastructure.adapters.persistenceadapter.entity.BootcampCapacityEntity;
 import com.example.resilient_api.infrastructure.adapters.persistenceadapter.mapper.BootcampEntityMapper;
@@ -30,6 +32,7 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
     private final BootcampCapacityRepository capacityRepository;
     private final BootcampEntityMapper mapper;
     private final DatabaseClient databaseClient;
+    private final ReportOutboxAdapter reportOutbox;
 
     @Override
     public Mono<Boolean> existsByNombreIgnoreCase(String nombre) {
@@ -38,12 +41,14 @@ public class BootcampPersistenceAdapter implements BootcampPersistencePort {
 
     @Override
     @Transactional
-    public Mono<Bootcamp> save(Bootcamp bootcamp) {
+    public Mono<Bootcamp> save(Bootcamp bootcamp, List<Capacity> capacidades) {
         return bootcampRepository.save(mapper.toEntity(bootcamp))
                 .flatMap(saved -> Flux.fromIterable(bootcamp.capacidadIds())
                         .concatMap(capacidadId -> capacityRepository.save(
                                 new BootcampCapacityEntity(null, saved.getId(), capacidadId)))
-                        .then(Mono.fromSupplier(() -> mapper.toModel(saved, bootcamp.capacidadIds()))));
+                        .then(Mono.fromSupplier(() -> mapper.toModel(saved, bootcamp.capacidadIds()))))
+                .flatMap(saved -> reportOutbox.enqueue(new BootcampReport(saved, capacidades))
+                        .thenReturn(saved));
     }
 
     @Override
